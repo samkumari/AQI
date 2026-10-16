@@ -13,12 +13,12 @@ interface AIChatbotProps {
     location?: string
     aqi?: number
     pollutants?: {
-        pm25: number
-        pm10: number
-        no2: number
-        so2: number
-        co: number
-        o3: number
+        pm25: number | null
+        pm10: number | null
+        no2: number | null
+        so2: number | null
+        co: number | null
+        o3: number | null
     }
 }
 

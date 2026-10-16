@@ -74,9 +74,16 @@ class ARIMAForecaster:
             self.is_trained = True
             
             # Calculate training metrics
-            fitted_values = self.fitted_model.fittedvalues
-            mae = mean_absolute_error(data[1:], fitted_values)  # Skip first value due to differencing
-            mse = mean_squared_error(data[1:], fitted_values)
+            fitted_values = np.asarray(self.fitted_model.fittedvalues)
+            actual_values = np.asarray(data)
+            if self.order[1] > 0:
+                fitted_values = fitted_values[1:]
+                actual_values = actual_values[1:]
+            sample_count = min(len(actual_values), len(fitted_values))
+            actual_values = actual_values[-sample_count:]
+            fitted_values = fitted_values[-sample_count:]
+            mae = mean_absolute_error(actual_values, fitted_values)
+            mse = mean_squared_error(actual_values, fitted_values)
             rmse = np.sqrt(mse)
             
             training_results = {

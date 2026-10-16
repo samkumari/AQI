@@ -4,38 +4,39 @@ import { useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
-import { Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Area, AreaChart } from "recharts"
-import { TrendingUp, Brain, BarChart3 } from "lucide-react"
+import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Area, AreaChart } from "recharts"
+import { TrendingUp } from "lucide-react"
 
 interface ForecastChartProps {
   location: string
+  coordinates?: { lat: number; lon: number }
 }
 
 interface ForecastData {
   timestamp: string
   predicted_aqi: number
-  confidence_score: number
   health_assessment: {
     risk_level: string
     recommendations: string[]
   }
 }
 
-export function ForecastChart({ location }: ForecastChartProps) {
+export function ForecastChart({ location, coordinates }: ForecastChartProps) {
   const [data, setData] = useState<ForecastData[]>([])
   const [loading, setLoading] = useState(true)
-  const [modelType, setModelType] = useState("arima")  // Changed to ARIMA for faster loading
-  const [forecastHours, setForecastHours] = useState("24") // Start with 24h for faster initial load
+  const [forecastHours, setForecastHours] = useState("72") // 3 days default
   const [viewMode, setViewMode] = useState<"hourly" | "daily">("daily")
 
   useEffect(() => {
     const fetchForecastData = async () => {
       try {
         setLoading(true)
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000'
-        const response = await fetch(
-          `${apiUrl}/api/forecast/${location}?hours=${forecastHours}&model=${modelType}`
-        )
+        const query = new URLSearchParams({ hours: forecastHours })
+        if (coordinates) {
+          query.set("lat", String(coordinates.lat))
+          query.set("lon", String(coordinates.lon))
+        }
+        const response = await fetch(`/api/forecast/${encodeURIComponent(location)}?${query.toString()}`)
 
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`)
@@ -59,7 +60,6 @@ export function ForecastChart({ location }: ForecastChartProps) {
                 day: 'numeric'
               }),
               predicted_aqi: item.predicted_aqi,
-              confidence_score: item.confidence_score * 100, // Convert to percentage
               health_assessment: item.health_assessment,
               risk_level: item.health_assessment.risk_level,
               recommendations: item.health_assessment.recommendations
@@ -75,7 +75,7 @@ export function ForecastChart({ location }: ForecastChartProps) {
     }
 
     fetchForecastData()
-  }, [location, modelType, forecastHours])
+  }, [location, forecastHours, coordinates?.lat, coordinates?.lon])
 
   // Group data by day for daily view
   const getDailyData = () => {
@@ -96,7 +96,6 @@ export function ForecastChart({ location }: ForecastChartProps) {
       displayTime: items[0].displayDate,
       displayDate: items[0].displayDate,
       predicted_aqi: Math.round(items.reduce((sum, item) => sum + item.predicted_aqi, 0) / items.length),
-      confidence_score: items.reduce((sum, item) => sum + item.confidence_score, 0) / items.length,
       health_assessment: items[0].health_assessment,
       risk_level: items[0].risk_level,
       recommendations: items[0].recommendations,
@@ -107,38 +106,12 @@ export function ForecastChart({ location }: ForecastChartProps) {
 
   const displayData = viewMode === "daily" ? getDailyData() : data
 
-  const getModelIcon = (model: string) => {
-    switch (model) {
-      case "ensemble":
-        return <Brain className="h-4 w-4" />
-      case "arima":
-        return <TrendingUp className="h-4 w-4" />
-      case "lstm":
-        return <BarChart3 className="h-4 w-4" />
-      default:
-        return <Brain className="h-4 w-4" />
-    }
-  }
-
-  const getModelName = (model: string) => {
-    switch (model) {
-      case "ensemble":
-        return "Ensemble (ARIMA + LSTM)"
-      case "arima":
-        return "ARIMA Time Series"
-      case "lstm":
-        return "LSTM Neural Network"
-      default:
-        return "Ensemble"
-    }
-  }
-
   if (loading) {
     return (
       <Card>
         <CardHeader>
           <CardTitle>Air Quality Forecast</CardTitle>
-          <CardDescription>ML-powered predictions for {location}</CardDescription>
+          <CardDescription>Open-Meteo CAMS forecast using the CPCB India AQI method for {location}</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="h-96 flex items-center justify-center">
@@ -152,46 +125,26 @@ export function ForecastChart({ location }: ForecastChartProps) {
     )
   }
 
-  const averageConfidence =
-    displayData.length > 0 ? (displayData.reduce((sum, item) => sum + item.confidence_score, 0) / displayData.length).toFixed(1) : "0"
-
   return (
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">
           <div>
             <CardTitle className="flex items-center gap-2">
-              {getModelIcon(modelType)}
+              <TrendingUp className="h-4 w-4" />
               Air Quality Forecast
             </CardTitle>
             <CardDescription>
-              ML-powered predictions for {location} using {getModelName(modelType)}
+              Modeled forecast for {location}; CPCB India AQI method. Not an official station forecast.
             </CardDescription>
           </div>
           <div className="flex items-center gap-3">
-            <Badge variant="secondary" className="flex items-center gap-1">
-              <span className="text-xs">Confidence:</span>
-              <span className="font-semibold">{averageConfidence}%</span>
-            </Badge>
+            <Badge variant="secondary">CPCB India method</Badge>
           </div>
         </div>
       </CardHeader>
       <CardContent>
         <div className="flex items-center gap-4 mb-6 flex-wrap">
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium">Model:</label>
-            <Select value={modelType} onValueChange={setModelType}>
-              <SelectTrigger className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ensemble">Ensemble (ARIMA + LSTM)</SelectItem>
-                <SelectItem value="arima">ARIMA Time Series</SelectItem>
-                <SelectItem value="lstm">LSTM Neural Network</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
           <div className="flex items-center gap-2">
             <label className="text-sm font-medium">Period:</label>
             <Select value={forecastHours} onValueChange={setForecastHours}>
@@ -248,10 +201,7 @@ export function ForecastChart({ location }: ForecastChartProps) {
                   borderRadius: "8px",
                   color: "rgb(var(--foreground))",
                 }}
-                formatter={(value: any, name: string) => [
-                  name === "predicted_aqi" ? `${value} AQI` : `${value.toFixed(1)}%`,
-                  name === "predicted_aqi" ? "Predicted AQI" : "Confidence",
-                ]}
+                formatter={(value: any) => [`${Math.round(value)} AQI`, "CPCB-style AQI estimate"]}
               />
               <Area
                 type="monotone"
@@ -260,14 +210,6 @@ export function ForecastChart({ location }: ForecastChartProps) {
                 fillOpacity={1}
                 fill="url(#aqiGradient)"
                 strokeWidth={2}
-              />
-              <Line
-                type="monotone"
-                dataKey="confidence_score"
-                stroke="rgb(var(--chart-2))"
-                strokeWidth={1}
-                strokeDasharray="5 5"
-                dot={false}
               />
             </AreaChart>
           </ResponsiveContainer>
@@ -294,8 +236,8 @@ export function ForecastChart({ location }: ForecastChartProps) {
           </div>
 
           <div className="text-center p-4 bg-muted/50 rounded-lg">
-            <div className="text-2xl font-bold text-primary">{averageConfidence}%</div>
-            <div className="text-sm text-muted-foreground">Avg Confidence</div>
+            <div className="text-lg font-bold text-primary">Not provided</div>
+            <div className="text-sm text-muted-foreground">Provider confidence</div>
           </div>
         </div>
       </CardContent>

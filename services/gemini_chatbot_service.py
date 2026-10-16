@@ -112,19 +112,19 @@ Guidelines:
         return context
     
     def _get_risk_level(self, aqi: int) -> str:
-        """Get health risk level from AQI"""
+        """Get health risk level using CPCB India AQI categories."""
         if aqi <= 50:
             return "Good - Air quality is satisfactory"
         elif aqi <= 100:
-            return "Moderate - Acceptable for most people"
-        elif aqi <= 150:
-            return "Unhealthy for Sensitive Groups"
+            return "Satisfactory - Sensitive people should monitor symptoms"
         elif aqi <= 200:
-            return "Unhealthy - Everyone may experience health effects"
+            return "Moderate - Sensitive groups should limit prolonged outdoor exertion"
         elif aqi <= 300:
-            return "Very Unhealthy - Health alert"
+            return "Poor - Reduce prolonged outdoor exertion"
+        elif aqi <= 400:
+            return "Very Poor - Avoid outdoor exercise and stay in cleaner air"
         else:
-            return "Hazardous - Health emergency"
+            return "Severe - Avoid outdoor exposure"
     
     def get_health_suggestions(self, aqi: int, location: str, pollutants: Dict = None) -> Dict:
         """Get automated health suggestions based on AQI"""

@@ -5,7 +5,7 @@ from pymongo import MongoClient
 class DatabaseConfig:
     def __init__(self):
         self.mongodb_uri = os.getenv('MONGODB_URI', 'mongodb://localhost:27017/')
-        self.database_name = 'air_quality_db'
+        self.database_name = os.getenv('DATABASE_NAME', 'air_quality_db')
         self.client = None
         self.db = None
     

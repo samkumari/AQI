@@ -1,42 +1,57 @@
 import { type NextRequest, NextResponse } from "next/server"
+import { LocationNotFoundError } from "@/lib/india-location"
+import { getCurrentIndiaAirQuality } from "@/lib/india-air-quality-service"
 
 export async function GET(request: NextRequest, { params }: { params: { location: string } }) {
   try {
-    const location = params.location
-
-    const healthRiskData = {
-      location,
-      timestamp: new Date().toISOString(),
-      overall_risk: "Moderate",
-      risk_score: 65,
-      demographic_risks: {
-        children: { risk_level: "High", score: 85 },
-        elderly: { risk_level: "High", score: 80 },
-        pregnant_women: { risk_level: "Moderate", score: 70 },
-        heart_disease: { risk_level: "High", score: 90 },
-        asthma: { risk_level: "Very High", score: 95 },
-        healthy_adults: { risk_level: "Low", score: 45 },
-      },
-      recommendations: [
-        "Limit outdoor activities during peak pollution hours (6-10 AM, 6-10 PM)",
-        "Use air purifiers indoors, especially in bedrooms",
-        "Wear N95 masks when outdoors for extended periods",
-        "Stay hydrated and maintain a healthy diet rich in antioxidants",
-      ],
-      health_alerts: [
-        {
-          type: "warning",
-          message: "Air quality may be unhealthy for sensitive groups",
-          affected_groups: ["Children", "Elderly", "People with respiratory conditions"],
-        },
-      ],
-    }
+    const { searchParams } = new URL(request.url)
+    const current = await getCurrentIndiaAirQuality(
+      decodeURIComponent(params.location),
+      searchParams.get("lat"),
+      searchParams.get("lon"),
+    )
+    const aqi = current.air_quality.aqi
+    const affectedGroups =
+      aqi > 100
+        ? ["Children", "Older adults", "Pregnant people", "People with heart or lung disease"]
+        : aqi > 50
+          ? ["Unusually sensitive people"]
+          : []
 
     return NextResponse.json({
       status: "success",
-      data: healthRiskData,
+      data: {
+        location: current.location,
+        timestamp: current.timestamp,
+        overall_risk: current.health_assessment.risk_level,
+        aqi,
+        primary_pollutant: current.air_quality.primary_pollutant,
+        recommendations: current.health_assessment.recommendations,
+        outdoor_activity_recommendation: current.health_assessment.outdoor_activity_recommendation,
+        sensitive_groups_warning: current.health_assessment.sensitive_groups_warning,
+        affected_groups: affectedGroups,
+        health_alerts:
+          aqi > 50
+            ? [
+                {
+                  type: "air_quality",
+                  severity: aqi > 200 ? "high" : aqi > 100 ? "medium" : "low",
+                  message: `${current.health_assessment.risk_level} air quality; follow the exposure guidance for the dominant pollutant ${current.air_quality.primary_pollutant.name}.`,
+                  affected_groups: affectedGroups,
+                },
+              ]
+            : [],
+        data_source: current.data_source,
+        aqi_standard: current.aqi_standard,
+        assessment_basis: current.health_assessment.basis,
+      },
     })
   } catch (error) {
-    return NextResponse.json({ status: "error", message: "Failed to fetch health risk data" }, { status: 500 })
+    if (error instanceof LocationNotFoundError) {
+      return NextResponse.json({ status: "error", message: error.message }, { status: 404 })
+    }
+    const message = error instanceof Error ? error.message : "Failed to calculate health risk."
+    const status = message.includes("latitude and longitude") || message.includes("valid range") ? 400 : 502
+    return NextResponse.json({ status: "error", message }, { status })
   }
 }

@@ -9,7 +9,7 @@ from queue import Queue
 import logging
 
 from config.database import db_config
-from services.openweather_service import openweather_service
+from services.openmeteo_service import CITIES, fetch_openmeteo_realtime, store_measurements
 from services.health_risk_service import health_risk_service
 from ml_models.ensemble_forecaster import EnsembleForecaster
 
@@ -22,7 +22,8 @@ class RealTimeProcessor:
         self.connected_clients: Set[websockets.WebSocketServerProtocol] = set()
         self.data_queue = Queue()
         self.ensemble_forecaster = EnsembleForecaster()
-        self.locations = ["New York", "Los Angeles", "Chicago"]
+        self.locations = [city["name"] for city in CITIES]
+        self.location_coordinates = {city["name"]: city for city in CITIES}
         self.processing_active = False
         
     async def register_client(self, websocket):
@@ -84,7 +85,11 @@ class RealTimeProcessor:
             
             # Get latest measurement
             latest_measurement = measurements_collection.find_one(
-                {"location": location},
+                {
+                    "location": location,
+                    "data_source": "Open-Meteo CAMS model estimate",
+                    "timestamp": {"$lte": datetime.utcnow()},
+                },
                 sort=[("timestamp", -1)]
             )
             
@@ -257,29 +262,13 @@ class RealTimeProcessor:
             while self.processing_active:
                 try:
                     for location in self.locations:
-                        # Get location coordinates
-                        db = db_config.connect()
-                        locations_collection = db['locations']
-                        location_doc = locations_collection.find_one({"city_name": location})
-                        
-                        if location_doc:
-                            coords = location_doc['coordinates']
-                            
-                            # Fetch new data
-                            measurement = openweather_service.get_current_air_quality(
-                                coords['lat'], coords['lon'], location
-                            )
-                            
-                            if measurement:
-                                # Store measurement
-                                openweather_service.store_measurement(measurement)
-                                
-                                # Get formatted data
-                                current_data = asyncio.run(self.get_current_data(location))
-                                
-                                if current_data:
-                                    # Process and broadcast
-                                    asyncio.run(self.process_new_measurement(location, current_data))
+                        city = self.location_coordinates[location]
+                        measurement = fetch_openmeteo_realtime(city)
+                        if measurement:
+                            store_measurements([measurement])
+                            current_data = asyncio.run(self.get_current_data(location))
+                            if current_data:
+                                asyncio.run(self.process_new_measurement(location, current_data))
                     
                     # Wait before next collection
                     time.sleep(300)  # 5 minutes

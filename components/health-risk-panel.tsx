@@ -15,30 +15,31 @@ interface HealthRiskPanelProps {
   }
   currentAQI: number
   location: string
+  coordinates?: { lat: number; lon: number }
 }
 
-export function HealthRiskPanel({ healthAssessment, currentAQI, location }: HealthRiskPanelProps) {
+export function HealthRiskPanel({ healthAssessment, currentAQI, location, coordinates }: HealthRiskPanelProps) {
   const getRiskColor = (riskLevel: string) => {
     switch (riskLevel.toLowerCase()) {
       case "good":
-        return "aqi-good"
+        return "text-green-600"
+      case "satisfactory":
+        return "text-lime-600"
       case "moderate":
-        return "aqi-moderate"
-      case "unhealthy for sensitive groups":
-        return "aqi-unhealthy-sensitive"
-      case "unhealthy":
-        return "aqi-unhealthy"
-      case "very unhealthy":
-        return "aqi-very-unhealthy"
-      case "hazardous":
-        return "aqi-hazardous"
+        return "text-yellow-600"
+      case "poor":
+        return "text-orange-600"
+      case "very poor":
+        return "text-red-600"
+      case "severe":
+        return "text-purple-700"
       default:
         return "text-muted-foreground"
     }
   }
 
   const getRiskIcon = (riskLevel: string) => {
-    if (riskLevel.toLowerCase() === "good") {
+    if (riskLevel.toLowerCase() === "good" || riskLevel.toLowerCase() === "satisfactory") {
       return <Shield className="h-5 w-5 text-green-500" />
     }
     return <AlertTriangle className="h-5 w-5 text-destructive" />
@@ -77,7 +78,7 @@ export function HealthRiskPanel({ healthAssessment, currentAQI, location }: Heal
         {
           icon: <TreePine className="h-4 w-4" />,
           activity: "Outdoor Exercise",
-          status: "Moderate",
+          status: "Satisfactory",
           color: "text-yellow-500",
         },
         {
@@ -99,12 +100,12 @@ export function HealthRiskPanel({ healthAssessment, currentAQI, location }: Heal
           color: "text-yellow-500",
         },
       ]
-    } else if (aqi <= 150) {
+    } else if (aqi <= 200) {
       return [
         {
           icon: <TreePine className="h-4 w-4" />,
           activity: "Outdoor Exercise",
-          status: "Limit for Sensitive",
+          status: "Limit for Sensitive Groups",
           color: "text-orange-500",
         },
         {
@@ -126,27 +127,34 @@ export function HealthRiskPanel({ healthAssessment, currentAQI, location }: Heal
           color: "text-orange-500",
         },
       ]
-    } else {
+    } else if (aqi <= 300) {
       return [
         {
           icon: <TreePine className="h-4 w-4" />,
           activity: "Outdoor Exercise",
-          status: "Avoid",
+          status: "Avoid prolonged exertion",
           color: "text-red-500",
         },
         {
           icon: <Users className="h-4 w-4" />,
           activity: "Children Playing Outside",
-          status: "Stay Indoors",
+          status: "Reduce outdoor exposure",
           color: "text-red-500",
         },
         {
           icon: <Activity className="h-4 w-4" />,
           activity: "Sports Activities",
-          status: "Indoor Only",
+          status: "Avoid strenuous outdoor activity",
           color: "text-red-500",
         },
         { icon: <Home className="h-4 w-4" />, activity: "Windows Open", status: "Keep Closed", color: "text-red-500" },
+      ]
+    } else {
+      return [
+        { icon: <TreePine className="h-4 w-4" />, activity: "Outdoor Exercise", status: "Avoid", color: "text-red-700" },
+        { icon: <Users className="h-4 w-4" />, activity: "Children Playing Outside", status: "Stay Indoors", color: "text-red-700" },
+        { icon: <Activity className="h-4 w-4" />, activity: "Sports Activities", status: "Avoid", color: "text-red-700" },
+        { icon: <Home className="h-4 w-4" />, activity: "Windows Open", status: "Keep Closed", color: "text-red-700" },
       ]
     }
   }
@@ -156,7 +164,7 @@ export function HealthRiskPanel({ healthAssessment, currentAQI, location }: Heal
   return (
     <div className="space-y-6">
       {/* Health Alerts */}
-      <HealthAlerts location={location} />
+      <HealthAlerts location={location} coordinates={coordinates} />
 
       {/* Main Health Risk Card */}
       <Card>

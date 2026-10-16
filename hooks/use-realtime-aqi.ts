@@ -1,4 +1,4 @@
-// Custom hook for real-time AQI data with auto-refresh
+// Custom hook for current AQI data with auto-refresh
 import { useState, useEffect, useCallback } from 'react';
 
 interface AQIData {
@@ -6,19 +6,19 @@ interface AQIData {
     timestamp: string;
     aqi: number;
     pollutants: {
-        pm25: number;
-        pm10: number;
-        no2: number;
-        so2: number;
-        co: number;
-        o3: number;
+        pm25: number | null;
+        pm10: number | null;
+        no2: number | null;
+        so2: number | null;
+        co: number | null;
+        o3: number | null;
     };
     weather: {
-        temperature: number;
-        humidity: number;
-        wind_speed: number;
-        pressure: number;
-    };
+        temperature: number | null;
+        humidity: number | null;
+        wind_speed: number | null;
+        pressure: number | null;
+    } | null;
     data_source: string;
 }
 
@@ -41,7 +41,7 @@ export function useRealtimeAQI({ location, autoRefresh = true, refreshInterval =
         setError(null);
 
         try {
-            const response = await fetch(`http://localhost:5000/api/realtime/current/${location}`);
+            const response = await fetch(`/api/current-air-quality/${encodeURIComponent(location)}`);
 
             if (!response.ok) {
                 throw new Error(`Failed to fetch data: ${response.statusText}`);
@@ -50,7 +50,22 @@ export function useRealtimeAQI({ location, autoRefresh = true, refreshInterval =
             const result = await response.json();
 
             if (result.status === 'success' && result.data) {
-                setData(result.data);
+                const current = result.data;
+                setData({
+                    location: current.location,
+                    timestamp: current.timestamp,
+                    aqi: current.air_quality.aqi,
+                    pollutants: {
+                        pm25: current.air_quality.pm25,
+                        pm10: current.air_quality.pm10,
+                        no2: current.air_quality.no2,
+                        so2: current.air_quality.so2,
+                        co: current.air_quality.co,
+                        o3: current.air_quality.o3,
+                    },
+                    weather: current.weather,
+                    data_source: current.data_source,
+                });
                 setLastUpdated(new Date());
             } else {
                 throw new Error(result.message || 'Failed to fetch AQI data');

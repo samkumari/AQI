@@ -16,24 +16,24 @@ export async function POST(request: NextRequest) {
 You help users understand air quality data and provide actionable health recommendations.
 Be concise, practical, and friendly. Format responses clearly.`
 
-    if (location || aqi || pollutants) {
+    if (location || aqi !== undefined || pollutants) {
       contextPrompt += `\n\nCurrent air quality context:`
       if (location) contextPrompt += `\n- Location: ${location}`
-      if (aqi) contextPrompt += `\n- AQI (Air Quality Index): ${aqi}`
+      if (aqi !== undefined) contextPrompt += `\n- AQI (Air Quality Index): ${aqi}`
       if (pollutants) {
-        contextPrompt += `\n- PM2.5: ${pollutants.pm25} μg/m³`
-        contextPrompt += `\n- PM10: ${pollutants.pm10} μg/m³`
-        contextPrompt += `\n- NO2: ${pollutants.no2} μg/m³`
-        contextPrompt += `\n- O3: ${pollutants.o3} μg/m³`
-        contextPrompt += `\n- SO2: ${pollutants.so2} μg/m³`
-        contextPrompt += `\n- CO: ${pollutants.co} mg/m³`
+        if (typeof pollutants.pm25 === "number") contextPrompt += `\n- PM2.5: ${pollutants.pm25} μg/m³`
+        if (typeof pollutants.pm10 === "number") contextPrompt += `\n- PM10: ${pollutants.pm10} μg/m³`
+        if (typeof pollutants.no2 === "number") contextPrompt += `\n- NO2: ${pollutants.no2} μg/m³`
+        if (typeof pollutants.o3 === "number") contextPrompt += `\n- O3: ${pollutants.o3} μg/m³`
+        if (typeof pollutants.so2 === "number") contextPrompt += `\n- SO2: ${pollutants.so2} μg/m³`
+        if (typeof pollutants.co === "number") contextPrompt += `\n- CO: ${pollutants.co} mg/m³`
       }
     }
 
     // Try Gemini API if key is available
     if (GOOGLE_AI_API_KEY) {
       try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GOOGLE_AI_API_KEY}`
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GOOGLE_AI_API_KEY}`
 
         const geminiResponse = await fetch(geminiUrl, {
           method: "POST",

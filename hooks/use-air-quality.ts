@@ -7,20 +7,20 @@ interface AirQualityData {
   timestamp: string
   air_quality: {
     aqi: number
-    pm25: number
-    pm10: number
-    no2: number
-    so2: number
-    co: number
-    o3: number
+    pm25: number | null
+    pm10: number | null
+    no2: number | null
+    so2: number | null
+    co: number | null
+    o3: number | null
   }
   weather: {
-    temperature: number
-    humidity: number
-    wind_speed: number
-    wind_direction: number
-    pressure: number
-  }
+    temperature: number | null
+    humidity: number | null
+    wind_speed: number | null
+    wind_direction: number | null
+    pressure: number | null
+  } | null
   health_assessment: {
     risk_level: string
     recommendations: string[]
@@ -48,12 +48,9 @@ export function useAirQuality({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-  const [isConnected, setIsConnected] = useState(true) // Always connected in Next.js
+  const [isConnected, setIsConnected] = useState(false)
 
   const intervalRef = useRef<NodeJS.Timeout | null>(null)
-
-  const lat = coordinates?.lat
-  const lon = coordinates?.lon
 
   const fetchData = useCallback(
     async (showLoading = true) => {
@@ -62,8 +59,8 @@ export function useAirQuality({
         setError(null)
 
         let url = `/api/current-air-quality/${encodeURIComponent(location)}`
-        if (lat !== undefined && lon !== undefined) {
-          url += `?lat=${lat}&lon=${lon}`
+        if (coordinates) {
+          url += `?lat=${coordinates.lat}&lon=${coordinates.lon}`
         }
 
         const response = await fetch(url)
@@ -76,6 +73,7 @@ export function useAirQuality({
 
         if (result.status === "success") {
           setData(result.data)
+          setIsConnected(true)
           setLastUpdated(new Date())
         } else {
           throw new Error(result.message || "Failed to fetch data")
@@ -83,12 +81,13 @@ export function useAirQuality({
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "Unknown error occurred"
         setError(errorMessage)
+        setIsConnected(false)
         console.error("Error fetching air quality data:", errorMessage)
       } finally {
         if (showLoading) setLoading(false)
       }
     },
-    [location, lat, lon],
+    [location, coordinates],
   )
 
   const refresh = useCallback(async () => {

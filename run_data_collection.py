@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""
-Script to run continuous data collection from OpenWeather API
-"""
+"""Run continuous Open-Meteo collection for CPCB-method Indian AQI estimates."""
 import os
 import sys
 from dotenv import load_dotenv

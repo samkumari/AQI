@@ -18,7 +18,6 @@ load_dotenv()
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config.database import db_config
-from models.air_quality_models import calculate_aqi
 
 class RealtimeCollectorService:
     def __init__(self):
@@ -38,82 +37,15 @@ class RealtimeCollectorService:
         ]
     
     def fetch_current_aqi(self, city: Dict) -> Dict:
-        """Fetch current air quality data for a city"""
-        try:
-            # Air pollution endpoint
-            pollution_url = f"{self.base_url}/air_pollution"
-            pollution_params = {
-                'lat': city['lat'],
-                'lon': city['lon'],
-                'appid': self.api_key
-            }
-            
-            # Get air pollution data
-            pollution_response = requests.get(pollution_url, params=pollution_params, timeout=10)
-            
-            if pollution_response.status_code != 200:
-                print(f"Error fetching data for {city['name']}: {pollution_response.status_code}")
-                return None
-                
-            pollution_data = pollution_response.json()
-            
-            # Weather endpoint
-            weather_url = f"{self.base_url}/weather"
-            weather_params = {
-                'lat': city['lat'],
-                'lon': city['lon'],
-                'appid': self.api_key,
-                'units': 'metric'
-            }
-            
-            weather_response = requests.get(weather_url, params=weather_params, timeout=10)
-            weather_data = weather_response.json() if weather_response.status_code == 200 else {}
-            
-            # Extract pollution components
-            components = pollution_data['list'][0]['components']
-            
-            # Convert units and calculate AQI
-            pm25 = components.get('pm2_5', 0)
-            pm10 = components.get('pm10', 0)
-            no2 = components.get('no2', 0)
-            so2 = components.get('so2', 0)
-            co = components.get('co', 0) / 1000  # Convert to mg/m³
-            o3 = components.get('o3', 0)
-            
-            aqi = calculate_aqi(pm25, pm10, no2, so2, co, o3)
-            
-            # Create measurement object
-            measurement = {
-                'location': city['name'],
-                'timestamp': datetime.now(),
-                'pm25': pm25,
-                'pm10': pm10,
-                'no2': no2,
-                'so2': so2,
-                'co': co,
-                'o3': o3,
-                'aqi': aqi,
-                'temperature': weather_data.get('main', {}).get('temp', 0),
-                'humidity': weather_data.get('main', {}).get('humidity', 0),
-                'wind_speed': weather_data.get('wind', {}).get('speed', 0),
-                'wind_direction': weather_data.get('wind', {}).get('deg', 0),
-                'pressure': weather_data.get('main', {}).get('pressure', 0),
-                'data_source': 'OpenWeather'
-            }
-            
-            return measurement
-            
-        except Exception as e:
-            print(f"Error processing data for {city['name']}: {e}")
-            return None
+        """Fetch recent rolling pollutant averages and the CPCB-method estimate."""
+        from services.openmeteo_service import fetch_openmeteo_realtime
+        return fetch_openmeteo_realtime(city)
     
     def store_measurement(self, measurement: Dict) -> bool:
         """Store measurement in database"""
         try:
-            db = db_config.connect()
-            collection = db['air_quality_measurements']
-            collection.insert_one(measurement)
-            return True
+            from services.openmeteo_service import store_measurements
+            return store_measurements([measurement]) > 0
         except Exception as e:
             print(f"Error storing measurement: {e}")
             return False

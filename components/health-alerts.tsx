@@ -16,28 +16,42 @@ interface HealthAlert {
 
 interface HealthAlertsProps {
   location: string
+  coordinates?: { lat: number; lon: number }
 }
 
-export function HealthAlerts({ location }: HealthAlertsProps) {
+export function HealthAlerts({ location, coordinates }: HealthAlertsProps) {
   const [alerts, setAlerts] = useState<HealthAlert[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchAlerts = async () => {
       try {
         setLoading(true)
-        const response = await fetch(`/api/health-alerts/${location}`)
+        setError(null)
+        const query = new URLSearchParams()
+        if (coordinates) {
+          query.set("lat", String(coordinates.lat))
+          query.set("lon", String(coordinates.lon))
+        }
+        const queryString = query.toString()
+        const response = await fetch(
+          `/api/health-alerts/${encodeURIComponent(location)}${queryString ? `?${queryString}` : ""}`,
+        )
 
         if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`)
+          const body = await response.json().catch(() => null)
+          throw new Error(body?.message || `HTTP error! status: ${response.status}`)
         }
 
         const result = await response.json()
 
         if (result.status === "success") {
-          setAlerts(result.data || [])
+          const data = result.data
+          setAlerts(Array.isArray(data) ? data : Array.isArray(data?.alerts) ? data.alerts : [])
         }
       } catch (error) {
+        setError(error instanceof Error ? error.message : "Failed to load health alerts.")
         console.error("Error fetching health alerts:", error)
       } finally {
         setLoading(false)
@@ -49,7 +63,7 @@ export function HealthAlerts({ location }: HealthAlertsProps) {
     // Refresh alerts every 10 minutes
     const interval = setInterval(fetchAlerts, 10 * 60 * 1000)
     return () => clearInterval(interval)
-  }, [location])
+  }, [location, coordinates?.lat, coordinates?.lon])
 
   const getAlertIcon = (severity: string) => {
     switch (severity) {
@@ -89,7 +103,7 @@ export function HealthAlerts({ location }: HealthAlertsProps) {
       <Card>
         <CardHeader>
           <CardTitle>Health Alerts</CardTitle>
-          <CardDescription>Current and forecasted health risks</CardDescription>
+          <CardDescription>Precautions for current modeled air quality and weather</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="flex items-center justify-center py-8">
@@ -104,16 +118,15 @@ export function HealthAlerts({ location }: HealthAlertsProps) {
     <Card>
       <CardHeader>
         <CardTitle>Health Alerts</CardTitle>
-        <CardDescription>Current and forecasted health risks for {location}</CardDescription>
+        <CardDescription>Current conditions for {location}</CardDescription>
       </CardHeader>
       <CardContent>
         {alerts.length === 0 ? (
           <div className="text-center py-8">
-            <div className="text-green-500 mb-2">
+            <div className={error ? "text-destructive mb-2" : "text-green-500 mb-2"}>
               <Info className="h-8 w-8 mx-auto" />
             </div>
-            <p className="text-sm text-muted-foreground">No active health alerts</p>
-            <p className="text-xs text-muted-foreground mt-1">Air quality conditions are within acceptable ranges</p>
+            <p className="text-sm text-muted-foreground">{error || "No active health alerts for current conditions."}</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -125,7 +138,7 @@ export function HealthAlerts({ location }: HealthAlertsProps) {
                     <div className="flex items-center gap-2 mb-1">
                       <h4 className="font-semibold text-sm">{alert.title}</h4>
                       <Badge variant="outline" className="text-xs">
-                        {alert.type === "immediate" ? "Current" : "Forecast"}
+                        {alert.type === "forecast" ? "Forecast" : "Current"}
                       </Badge>
                       <Badge variant="secondary" className={`text-xs ${getSeverityColor(alert.severity)}`}>
                         {alert.severity.toUpperCase()}

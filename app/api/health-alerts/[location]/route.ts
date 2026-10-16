@@ -1,48 +1,62 @@
 import { type NextRequest, NextResponse } from "next/server"
+import { LocationNotFoundError } from "@/lib/india-location"
+import { getCurrentIndiaAirQuality } from "@/lib/india-air-quality-service"
 
 export async function GET(request: NextRequest, { params }: { params: { location: string } }) {
   try {
-    const location = params.location
+    const { searchParams } = new URL(request.url)
+    const current = await getCurrentIndiaAirQuality(
+      decodeURIComponent(params.location),
+      searchParams.get("lat"),
+      searchParams.get("lon"),
+    )
+    const aqi = current.air_quality.aqi
+    const alerts = []
 
-    const healthAlerts = [
-      {
-        id: "1",
+    if (aqi > 50) {
+      alerts.push({
+        id: `aqi-${current.timestamp}`,
         type: "air_quality",
-        severity: "medium",
-        title: "Moderate Air Quality Alert",
-        message:
-          "Air quality is moderate. Sensitive individuals should consider limiting prolonged outdoor activities.",
-        timestamp: new Date(Date.now() - 30 * 60 * 1000).toISOString(), // 30 minutes ago
-        location,
+        severity: aqi > 200 ? "high" : aqi > 100 ? "medium" : "low",
+        title: `${current.health_assessment.risk_level} air quality`,
+        message: `${current.air_quality.primary_pollutant.name} is the main AQI driver. ${current.health_assessment.outdoor_activity_recommendation}`,
+        timestamp: current.timestamp,
+        location: current.location,
+        affected_groups:
+          aqi > 100
+            ? ["Children", "Older adults", "Pregnant people", "People with heart or lung disease"]
+            : ["Unusually sensitive people"],
         dismissed: false,
-      },
-      {
-        id: "2",
-        type: "health_advisory",
-        severity: "low",
-        title: "Pollen Count Advisory",
-        message: "High pollen count detected. Individuals with allergies should take precautions.",
-        timestamp: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(), // 2 hours ago
-        location,
-        dismissed: false,
-      },
-      {
-        id: "3",
+      })
+    }
+
+    const temperature = current.weather?.temperature
+    if (temperature !== null && temperature !== undefined && temperature >= 40) {
+      alerts.push({
+        id: `heat-${current.timestamp}`,
         type: "weather_impact",
         severity: "high",
-        title: "Weather Impact Warning",
-        message: "Low wind conditions may lead to increased pollution accumulation.",
-        timestamp: new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString(), // 4 hours ago
-        location,
+        title: "Extreme heat conditions",
+        message: `The modeled temperature is ${temperature.toFixed(1)}°C. Avoid midday exertion, seek shade, and drink water regularly.`,
+        timestamp: current.timestamp,
+        location: current.location,
+        affected_groups: ["Children", "Older adults", "Outdoor workers", "People with chronic illness"],
         dismissed: false,
-      },
-    ]
+      })
+    }
 
     return NextResponse.json({
       status: "success",
-      data: healthAlerts,
+      data: alerts,
+      data_source: current.data_source,
+      aqi_standard: current.aqi_standard,
     })
   } catch (error) {
-    return NextResponse.json({ status: "error", message: "Failed to fetch health alerts" }, { status: 500 })
+    if (error instanceof LocationNotFoundError) {
+      return NextResponse.json({ status: "error", message: error.message }, { status: 404 })
+    }
+    const message = error instanceof Error ? error.message : "Failed to create health alerts."
+    const status = message.includes("latitude and longitude") || message.includes("valid range") ? 400 : 502
+    return NextResponse.json({ status: "error", message }, { status })
   }
 }

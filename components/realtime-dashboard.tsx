@@ -49,7 +49,7 @@ interface RealtimeDashboardProps {
 }
 
 export function RealtimeDashboard({ selectedLocation, coordinates }: RealtimeDashboardProps) {
-  const [isConnected, setIsConnected] = useState(true) // Always connected in Next.js environment
+  const [isConnected, setIsConnected] = useState(false)
   const [realtimeData, setRealtimeData] = useState<RealtimeData | null>(null)
   const [alerts, setAlerts] = useState<RealtimeAlert[]>([])
   const [trends, setTrends] = useState<RealtimeTrends | null>(null)
@@ -64,34 +64,72 @@ export function RealtimeDashboard({ selectedLocation, coordinates }: RealtimeDas
       }
 
       const response = await fetch(url)
-      if (!response.ok) return
+      if (!response.ok) {
+        setIsConnected(false)
+        return
+      }
 
       const result = await response.json()
       if (result.status === "success") {
+        setIsConnected(true)
         setRealtimeData(result.data)
         setLastUpdate(new Date())
-
-        // Mock trends data
-        setTrends({
-          trend: "improving",
-          magnitude: 5,
-          current_avg: result.data.air_quality.aqi,
-          previous_avg: result.data.air_quality.aqi + 5,
-        })
       }
     } catch (error) {
+      setIsConnected(false)
       console.error("Error fetching realtime data:", error)
+    }
+  }
+
+  const fetchTrends = async () => {
+    try {
+      const query = new URLSearchParams({ days: "1" })
+      if (coordinates) {
+        query.set("lat", String(coordinates.lat))
+        query.set("lon", String(coordinates.lon))
+      }
+      const response = await fetch(
+        `/api/historical-data/${encodeURIComponent(selectedLocation)}?${query.toString()}`,
+      )
+      if (!response.ok) {
+        setTrends(null)
+        return
+      }
+
+      const result = await response.json()
+      const values: number[] = (result.data?.data || [])
+        .map((item: { aqi: number }) => item.aqi)
+        .filter((value: number) => Number.isFinite(value))
+      if (values.length < 2) {
+        setTrends(null)
+        return
+      }
+
+      const split = Math.max(1, Math.floor(values.length / 2))
+      const previous = values.slice(0, split)
+      const recent = values.slice(split)
+      const average = (items: number[]) => items.reduce((sum, value) => sum + value, 0) / items.length
+      const difference = average(recent) - average(previous)
+      setTrends({
+        trend: difference < -2 ? "improving" : difference > 2 ? "worsening" : "stable",
+        magnitude: Math.round(Math.abs(difference)),
+        current_avg: average(recent),
+        previous_avg: average(previous),
+      })
+    } catch (error) {
+      setTrends(null)
+      console.error("Error fetching real-time AQI trend:", error)
     }
   }
 
   const fetchAlerts = async () => {
     try {
-      const response = await fetch(`/api/health-alerts/${selectedLocation}`)
+      const response = await fetch(`/api/health-alerts/${encodeURIComponent(selectedLocation)}`)
       if (!response.ok) return
 
       const result = await response.json()
       if (result.status === "success") {
-        setAlerts(result.data.slice(0, 3)) // Keep last 3 alerts
+        setAlerts(Array.isArray(result.data) ? result.data.slice(0, 3) : [])
       }
     } catch (error) {
       console.error("Error fetching alerts:", error)
@@ -102,28 +140,32 @@ export function RealtimeDashboard({ selectedLocation, coordinates }: RealtimeDas
     // Initial fetch
     fetchRealtimeData()
     fetchAlerts()
+    fetchTrends()
 
     intervalRef.current = setInterval(() => {
       fetchRealtimeData()
       fetchAlerts()
-    }, 30 * 1000)
+      fetchTrends()
+    }, 5 * 60 * 1000)
 
     return () => {
       if (intervalRef.current) {
         clearInterval(intervalRef.current)
       }
     }
-  }, [selectedLocation])
+  }, [selectedLocation, coordinates?.lat, coordinates?.lon])
 
   const requestForecast = () => {
     fetchRealtimeData()
+    fetchAlerts()
+    fetchTrends()
   }
 
   const getConnectionStatus = () => {
     return (
       <div className="flex items-center gap-2 text-green-500">
         <Wifi className="h-4 w-4" />
-        <span className="text-sm">Live</span>
+        <span className="text-sm">Model source online</span>
       </div>
     )
   }
@@ -141,11 +183,11 @@ export function RealtimeDashboard({ selectedLocation, coordinates }: RealtimeDas
 
   const getAQIColor = (aqi: number) => {
     if (aqi <= 50) return "text-green-500"
-    if (aqi <= 100) return "text-yellow-500"
-    if (aqi <= 150) return "text-orange-500"
-    if (aqi <= 200) return "text-red-500"
-    if (aqi <= 300) return "text-purple-500"
-    return "text-red-800"
+    if (aqi <= 100) return "text-lime-600"
+    if (aqi <= 200) return "text-yellow-600"
+    if (aqi <= 300) return "text-orange-600"
+    if (aqi <= 400) return "text-red-600"
+    return "text-purple-700"
   }
 
   return (
@@ -156,12 +198,14 @@ export function RealtimeDashboard({ selectedLocation, coordinates }: RealtimeDas
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="text-lg">Real-time Monitoring</CardTitle>
-              <CardDescription>Live air quality data for {selectedLocation}</CardDescription>
+              <CardDescription>
+                Modeled air quality for {selectedLocation} • CPCB India AQI method; not an official station reading
+              </CardDescription>
             </div>
             <div className="flex items-center gap-4">
               {getConnectionStatus()}
               <Button variant="outline" size="sm" onClick={requestForecast}>
-                Update Forecast
+                Refresh data
               </Button>
             </div>
           </div>
@@ -204,7 +248,8 @@ export function RealtimeDashboard({ selectedLocation, coordinates }: RealtimeDas
                     <span className="font-semibold capitalize">{trends.trend}</span>
                   </div>
                   <div className="text-sm text-muted-foreground">
-                    {trends.magnitude > 0 && `±${trends.magnitude} AQI points`}
+                    {trends.magnitude > 0 &&
+                      `${trends.trend === "improving" ? "↓" : trends.trend === "worsening" ? "↑" : "±"}${trends.magnitude} CPCB-style AQI points`}
                   </div>
                 </div>
               ) : (

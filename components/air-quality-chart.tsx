@@ -9,16 +9,17 @@ import { RefreshCw, TrendingUp, TrendingDown } from "lucide-react"
 
 interface AirQualityChartProps {
   location: string
+  coordinates?: { lat: number; lon: number }
 }
 
 interface HistoricalData {
   timestamp: string
   aqi: number
-  pm25: number
-  pm10: number
+  pm25: number | null
+  pm10: number | null
 }
 
-export function AirQualityChart({ location }: AirQualityChartProps) {
+export function AirQualityChart({ location, coordinates }: AirQualityChartProps) {
   const [data, setData] = useState<HistoricalData[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -31,7 +32,12 @@ export function AirQualityChart({ location }: AirQualityChartProps) {
         setError(null)
 
         const days = timeRange === "24h" ? 1 : timeRange === "7d" ? 7 : 30
-        const response = await fetch(`/api/historical-data/${location}?days=${days}`)
+        const query = new URLSearchParams({ days: String(days) })
+        if (coordinates) {
+          query.set("lat", String(coordinates.lat))
+          query.set("lon", String(coordinates.lon))
+        }
+        const response = await fetch(`/api/historical-data/${encodeURIComponent(location)}?${query.toString()}`)
 
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`)
@@ -61,7 +67,7 @@ export function AirQualityChart({ location }: AirQualityChartProps) {
         if (showLoading) setLoading(false)
       }
     },
-    [location, timeRange],
+    [location, timeRange, coordinates?.lat, coordinates?.lon],
   )
 
   useEffect(() => {

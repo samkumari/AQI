@@ -12,14 +12,15 @@ interface HealthRiskGaugeProps {
 export function HealthRiskGauge({ aqi, riskLevel, sensitiveGroupsWarning }: HealthRiskGaugeProps) {
   const getGaugeColor = (aqi: number) => {
     if (aqi <= 50) return "text-green-500"
-    if (aqi <= 100) return "text-yellow-500"
-    if (aqi <= 150) return "text-orange-500"
-    if (aqi <= 200) return "text-red-500"
-    return "text-purple-500"
+    if (aqi <= 100) return "text-lime-600"
+    if (aqi <= 200) return "text-yellow-500"
+    if (aqi <= 300) return "text-orange-500"
+    if (aqi <= 400) return "text-red-500"
+    return "text-purple-600"
   }
 
   const getGaugePercentage = (aqi: number) => {
-    return Math.min((aqi / 300) * 100, 100)
+    return Math.min((aqi / 500) * 100, 100)
   }
 
   const percentage = getGaugePercentage(aqi)
@@ -30,7 +31,7 @@ export function HealthRiskGauge({ aqi, riskLevel, sensitiveGroupsWarning }: Heal
     <Card>
       <CardHeader>
         <CardTitle>Health Risk Level</CardTitle>
-        <CardDescription>Current air quality health assessment</CardDescription>
+        <CardDescription>CPCB India AQI scale (0-500 estimate)</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col items-center space-y-4">
         <div className="relative w-32 h-32">

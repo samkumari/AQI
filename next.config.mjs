@@ -1,4 +1,9 @@
 /** @type {import('next').NextConfig} */
+const backendApiUrl = (
+  process.env.BACKEND_API_URL ||
+  (process.env.NODE_ENV === 'development' ? 'http://127.0.0.1:5000' : '')
+).replace(/\/+$/, '')
+
 const nextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
@@ -10,12 +15,26 @@ const nextConfig = {
     unoptimized: true,
   },
   async rewrites() {
+    if (!backendApiUrl) {
+      return []
+    }
+
     return [
-      // Proxy only routes that Flask handles exclusively (not ones with Next.js API routes)
-      // Next.js API routes take local priority; only pass through unknown/flask-only endpoints
       {
-        source: '/api/flask/:path*',
-        destination: 'http://localhost:5000/api/:path*',
+        source: '/api/locations',
+        destination: `${backendApiUrl}/api/locations`,
+      },
+      {
+        source: '/api/geocode/:path*',
+        destination: `${backendApiUrl}/api/geocode/:path*`,
+      },
+      {
+        source: '/api/realtime/:path*',
+        destination: `${backendApiUrl}/api/realtime/:path*`,
+      },
+      {
+        source: '/api/model-performance',
+        destination: `${backendApiUrl}/api/model-performance`,
       },
     ]
   },

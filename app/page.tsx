@@ -12,9 +12,8 @@ import { MapLocationSelector } from "@/components/map-location-selector"
 import { MetricsGrid } from "@/components/metrics-grid"
 import { RealtimeDashboard } from "@/components/realtime-dashboard"
 import { PollutantPieChart } from "@/components/pollutant-pie-chart"
-import { AQIComparisonBar } from "@/components/aqi-comparison-bar"
 import { HealthRiskGauge } from "@/components/health-risk-gauge"
-import { TrendHeatmap } from "@/components/trend-heatmap"
+import { FloatingChatbot } from "@/components/floating-chatbot"
 import {
   AlertTriangle,
   Wind,
@@ -35,7 +34,7 @@ import { useRealtimeAlerts } from "@/hooks/use-realtime-alerts"
 
 export default function AirQualityDashboard() {
   const [selectedLocation, setSelectedLocation] = useState("Hyderabad")
-  const [selectedCoordinates, setSelectedCoordinates] = useState<{ lat: number; lon: number }>({
+  const [selectedCoordinates, setSelectedCoordinates] = useState<{ lat: number; lon: number } | undefined>({
     lat: 17.3850,
     lon: 78.4867,
   })
@@ -58,7 +57,7 @@ export default function AirQualityDashboard() {
     enableWebSocket: false, // Disabled WebSocket to prevent connection errors
   })
 
-  const { alerts, unreadCount, markAllAsRead } = useRealtimeAlerts(selectedLocation)
+  const { alerts, unreadCount, markAllAsRead } = useRealtimeAlerts(selectedLocation, selectedCoordinates)
 
   const handleLogin = () => {
     window.location.href = "/login"
@@ -72,24 +71,20 @@ export default function AirQualityDashboard() {
 
   const handleLocationChange = (location: string, coordinates?: { lat: number; lon: number }) => {
     setSelectedLocation(location)
-    if (coordinates) {
-      setSelectedCoordinates(coordinates)
-    }
+    setSelectedCoordinates(coordinates)
   }
 
   const getAQIStatus = (aqi: number) => {
-    if (aqi <= 50) return { level: "Good", color: "aqi-good", bg: "bg-aqi-good" }
-    if (aqi <= 100) return { level: "Moderate", color: "aqi-moderate", bg: "bg-aqi-moderate" }
-    if (aqi <= 150)
-      return {
-        level: "Unhealthy for Sensitive Groups",
-        color: "aqi-unhealthy-sensitive",
-        bg: "bg-aqi-unhealthy-sensitive",
-      }
-    if (aqi <= 200) return { level: "Unhealthy", color: "aqi-unhealthy", bg: "bg-aqi-unhealthy" }
-    if (aqi <= 300) return { level: "Very Unhealthy", color: "aqi-very-unhealthy", bg: "bg-aqi-very-unhealthy" }
-    return { level: "Hazardous", color: "aqi-hazardous", bg: "bg-aqi-hazardous" }
+    if (aqi <= 50) return { level: "Good", color: "text-green-600", bg: "bg-green-50 dark:bg-green-950" }
+    if (aqi <= 100) return { level: "Satisfactory", color: "text-lime-600", bg: "bg-lime-50 dark:bg-lime-950" }
+    if (aqi <= 200) return { level: "Moderate", color: "text-yellow-600", bg: "bg-yellow-50 dark:bg-yellow-950" }
+    if (aqi <= 300) return { level: "Poor", color: "text-orange-600", bg: "bg-orange-50 dark:bg-orange-950" }
+    if (aqi <= 400) return { level: "Very Poor", color: "text-red-600", bg: "bg-red-50 dark:bg-red-950" }
+    return { level: "Severe", color: "text-purple-700", bg: "bg-purple-50 dark:bg-purple-950" }
   }
+
+  const formatMeasurement = (value: number | null | undefined, digits = 1) =>
+    value === null || value === undefined ? "—" : value.toFixed(digits)
 
   if (loading && !currentData) {
     return (
@@ -117,6 +112,7 @@ export default function AirQualityDashboard() {
             </div>
           </div>
         </main>
+        <FloatingChatbot location={selectedLocation} />
       </div>
     )
   }
@@ -140,6 +136,7 @@ export default function AirQualityDashboard() {
             </Button>
           </CardContent>
         </Card>
+        <FloatingChatbot location={selectedLocation} />
       </div>
     )
   }
@@ -164,7 +161,7 @@ export default function AirQualityDashboard() {
                 {isConnected ? (
                   <Badge variant="outline" className="text-xs text-green-600 border-green-600">
                     <Wifi className="h-3 w-3 mr-1" />
-                    Live
+                  Model feed online
                   </Badge>
                 ) : (
                   <Badge variant="outline" className="text-xs text-orange-600 border-orange-600">
@@ -256,7 +253,12 @@ export default function AirQualityDashboard() {
               <Card className={`lg:col-span-1 ${aqiStatus?.bg} border-0`}>
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">Air Quality Index</CardTitle>
+                    <div>
+                      <CardTitle className="text-sm font-medium text-muted-foreground">India AQI estimate</CardTitle>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        CPCB method • Open-Meteo model, not an official station reading
+                      </p>
+                    </div>
                     {currentData.health_assessment.sensitive_groups_warning && (
                       <AlertTriangle className="h-4 w-4 text-destructive animate-pulse" />
                     )}
@@ -285,28 +287,28 @@ export default function AirQualityDashboard() {
                     <div className="flex items-center gap-2">
                       <Thermometer className="h-4 w-4 text-muted-foreground" />
                       <div>
-                        <div className="text-lg font-semibold">{currentData.weather.temperature}°C</div>
+                        <div className="text-lg font-semibold">{formatMeasurement(currentData.weather?.temperature)}°C</div>
                         <div className="text-xs text-muted-foreground">Temperature</div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <Droplets className="h-4 w-4 text-muted-foreground" />
                       <div>
-                        <div className="text-lg font-semibold">{currentData.weather.humidity}%</div>
+                        <div className="text-lg font-semibold">{formatMeasurement(currentData.weather?.humidity, 0)}%</div>
                         <div className="text-xs text-muted-foreground">Humidity</div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <Wind className="h-4 w-4 text-muted-foreground" />
                       <div>
-                        <div className="text-lg font-semibold">{currentData.weather.wind_speed} m/s</div>
+                        <div className="text-lg font-semibold">{formatMeasurement(currentData.weather?.wind_speed)} m/s</div>
                         <div className="text-xs text-muted-foreground">Wind Speed</div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <Eye className="h-4 w-4 text-muted-foreground" />
                       <div>
-                        <div className="text-lg font-semibold">{currentData.weather.pressure} hPa</div>
+                        <div className="text-lg font-semibold">{formatMeasurement(currentData.weather?.pressure, 0)} hPa</div>
                         <div className="text-xs text-muted-foreground">Pressure</div>
                       </div>
                     </div>
@@ -323,19 +325,19 @@ export default function AirQualityDashboard() {
                   <div className="space-y-3">
                     <div className="flex justify-between items-center">
                       <span className="text-sm">PM2.5</span>
-                      <span className="font-semibold">{currentData.air_quality.pm25} μg/m³</span>
+                      <span className="font-semibold">{formatMeasurement(currentData.air_quality.pm25)} μg/m³</span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-sm">PM10</span>
-                      <span className="font-semibold">{currentData.air_quality.pm10} μg/m³</span>
+                      <span className="font-semibold">{formatMeasurement(currentData.air_quality.pm10)} μg/m³</span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-sm">NO₂</span>
-                      <span className="font-semibold">{currentData.air_quality.no2} μg/m³</span>
+                      <span className="font-semibold">{formatMeasurement(currentData.air_quality.no2)} μg/m³</span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-sm">O₃</span>
-                      <span className="font-semibold">{currentData.air_quality.o3} μg/m³</span>
+                      <span className="font-semibold">{formatMeasurement(currentData.air_quality.o3)} μg/m³</span>
                     </div>
                   </div>
                 </CardContent>
@@ -358,8 +360,8 @@ export default function AirQualityDashboard() {
 
               <TabsContent value="overview" className="space-y-6">
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  <AirQualityChart location={selectedLocation} />
-                  <MetricsGrid location={selectedLocation} />
+                  <AirQualityChart location={selectedLocation} coordinates={selectedCoordinates} />
+                  <MetricsGrid location={selectedLocation} coordinates={selectedCoordinates} />
                 </div>
               </TabsContent>
 
@@ -368,7 +370,7 @@ export default function AirQualityDashboard() {
               </TabsContent>
 
               <TabsContent value="forecast" className="space-y-6">
-                <ForecastChart location={selectedLocation} />
+                <ForecastChart location={selectedLocation} coordinates={selectedCoordinates} />
               </TabsContent>
 
               <TabsContent value="health" className="space-y-6">
@@ -376,6 +378,7 @@ export default function AirQualityDashboard() {
                   healthAssessment={currentData.health_assessment}
                   currentAQI={currentData.air_quality.aqi}
                   location={selectedLocation}
+                  coordinates={selectedCoordinates}
                 />
               </TabsContent>
 
@@ -388,21 +391,11 @@ export default function AirQualityDashboard() {
                         pm10: currentData.air_quality.pm10,
                         no2: currentData.air_quality.no2,
                         o3: currentData.air_quality.o3,
-                        so2: 12, // Mock data
-                        co: 8, // Mock data
+                        so2: currentData.air_quality.so2,
+                        co: currentData.air_quality.co,
                       }}
                     />
                   )}
-
-                  <AQIComparisonBar
-                    locations={[
-                      { name: "New York", aqi: currentData?.air_quality.aqi || 85, status: "Moderate" },
-                      { name: "Los Angeles", aqi: 120, status: "Unhealthy" },
-                      { name: "Chicago", aqi: 65, status: "Moderate" },
-                      { name: "Houston", aqi: 95, status: "Moderate" },
-                      { name: "Phoenix", aqi: 110, status: "Unhealthy" },
-                    ]}
-                  />
 
                   {currentData && (
                     <HealthRiskGauge
@@ -412,20 +405,7 @@ export default function AirQualityDashboard() {
                     />
                   )}
 
-                  <TrendHeatmap
-                    data={[
-                      // Mock weekly heatmap data
-                      { hour: "00", day: "Mon", aqi: 45 },
-                      { hour: "06", day: "Mon", aqi: 65 },
-                      { hour: "12", day: "Mon", aqi: 85 },
-                      { hour: "18", day: "Mon", aqi: 75 },
-                      { hour: "00", day: "Tue", aqi: 50 },
-                      { hour: "06", day: "Tue", aqi: 70 },
-                      { hour: "12", day: "Tue", aqi: 90 },
-                      { hour: "18", day: "Tue", aqi: 80 },
-                      // Add more mock data for complete heatmap
-                    ]}
-                  />
+                  <MetricsGrid location={selectedLocation} coordinates={selectedCoordinates} />
                 </div>
               </TabsContent>
             </Tabs>
@@ -442,18 +422,33 @@ export default function AirQualityDashboard() {
                   )}
                 </div>
                 <div className="flex items-center gap-4">
-                  <span>Data source: OpenWeather API</span>
+                  <span>Data: Open-Meteo CAMS model estimate</span>
                   <span>•</span>
-                  <span>ML Models: ARIMA + LSTM Ensemble</span>
+                  <span>AQI: CPCB India method, not an official station reading</span>
                   <span>•</span>
-                  <span>Real-time Processing: API Polling</span>{" "}
-                  {/* Updated to reflect API polling instead of WebSocket */}
+                  <span>Refresh: API polling</span>
                 </div>
               </div>
             </footer>
           </>
         )}
       </main>
+      <FloatingChatbot
+        location={selectedLocation}
+        aqi={currentData?.air_quality.aqi}
+        pollutants={
+          currentData
+            ? {
+                pm25: currentData.air_quality.pm25,
+                pm10: currentData.air_quality.pm10,
+                no2: currentData.air_quality.no2,
+                so2: currentData.air_quality.so2,
+                co: currentData.air_quality.co,
+                o3: currentData.air_quality.o3,
+              }
+            : undefined
+        }
+      />
     </div>
   )
 }

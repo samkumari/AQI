@@ -14,8 +14,6 @@ load_dotenv()
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from config.database import db_config
-from services.openweather_service import openweather_service
-from services.waqi_service import waqi_service
 # Lazy-load EnsembleForecaster to avoid importing heavy ML deps at startup
 # (TensorFlow imports can be slow and cause startup issues). Use
 # `get_ensemble_forecaster()` to obtain the instance when needed.
@@ -32,7 +30,7 @@ def get_ensemble_forecaster():
         except Exception:
             _ensemble_forecaster_instance = None
     return _ensemble_forecaster_instance
-from models.air_quality_models import AirQualityMeasurement, assess_health_risk
+from models.air_quality_models import assess_health_risk
 from utils.api_helpers import format_api_response, handle_api_error, validate_coordinates
 from services.health_risk_service import health_risk_service
 
@@ -68,6 +66,19 @@ def normalize_location_name(location):
     return location
 
 
+def measurement_query(location, start_date=None, end_date=None):
+    """Limit API reads to CPCB-method Open-Meteo model estimates."""
+    query = {
+        "location": location,
+        "data_source": "Open-Meteo CAMS model estimate",
+    }
+    if start_date is not None and end_date is not None:
+        query["timestamp"] = {"$gte": start_date, "$lte": end_date}
+    else:
+        query["timestamp"] = {"$lte": datetime.utcnow()}
+    return query
+
+
 @app.route('/health', methods=['GET'])
 def health_check():
     """Health check endpoint"""
@@ -87,24 +98,24 @@ def get_locations():
 
 @app.route('/api/current-air-quality/<location>', methods=['GET'])
 def get_current_air_quality(location):
-    """Get current air quality for a specific location (uses WAQI + OpenWeather)"""
+    """Fetch current modeled concentrations and a CPCB-method AQI estimate."""
     try:
         lat = request.args.get('lat', type=float)
         lon = request.args.get('lon', type=float)
         coords = None
+        source_location = location
+        if (lat is None) != (lon is None):
+            return jsonify(handle_api_error(ValueError("Both latitude and longitude are required"))), 400
 
-        use_local_only = os.getenv('USE_LOCAL_DB_ONLY', 'true').lower() in ('1', 'true', 'yes')
-
-        # Use explicit coordinates first (map-requests route this way)
         db = db_config.connect()
         if lat is not None and lon is not None:
-            coords = { 'lat': lat, 'lon': lon }
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                return jsonify(handle_api_error(ValueError("Latitude or longitude is outside the valid range"))), 400
+            coords = {'lat': lat, 'lon': lon}
             source_location = location
         else:
-            # Normalize and look up city in database
             normalized_location = normalize_location_name(location)
             locations_collection = db['locations']
-
             location_doc = locations_collection.find_one({"city_name": normalized_location})
             if not location_doc:
                 location_doc = locations_collection.find_one({"city_name": location})
@@ -120,145 +131,38 @@ def get_current_air_quality(location):
         if not coords:
             return jsonify(handle_api_error(ValueError(f"Location '{location}' not found and no valid coordinates provided"))), 404
 
-        measurement = None
-        data_source = None
-
-        # Local DB only mode (as requested) bypasses external APIs
-        if use_local_only:
-            measurements_collection = db['air_quality_measurements']
-            last_doc = measurements_collection.find_one(
-                {"location": source_location},
-                sort=[("timestamp", -1)]
-            )
-            if last_doc:
-                measurement = AirQualityMeasurement(
-                    location=last_doc.get('location', source_location),
-                    timestamp=last_doc.get('timestamp', datetime.now()),
-                    pm25=last_doc.get('pm25', 0),
-                    pm10=last_doc.get('pm10', 0),
-                    no2=last_doc.get('no2', 0),
-                    so2=last_doc.get('so2', 0),
-                    co=last_doc.get('co', 0),
-                    o3=last_doc.get('o3', 0),
-                    aqi=last_doc.get('aqi', 0),
-                    temperature=last_doc.get('temperature', 0),
-                    humidity=last_doc.get('humidity', 0),
-                    wind_speed=last_doc.get('wind_speed', 0),
-                    wind_direction=last_doc.get('wind_direction', 0),
-                    pressure=last_doc.get('pressure', 0)
-                )
-                data_source = 'LocalDB'
-                print(f"Using local DB measurement for {source_location} (local-only mode)")
-
-            if measurement:
-                health_assessment = assess_health_risk(measurement.aqi)
-                response_data = {
-                    "location": measurement.location,
-                    "timestamp": measurement.timestamp.isoformat(),
-                    "data_source": data_source,
-                    "air_quality": {
-                        "aqi": measurement.aqi,
-                        "pm25": measurement.pm25,
-                        "pm10": measurement.pm10,
-                        "no2": measurement.no2,
-                        "so2": measurement.so2,
-                        "co": measurement.co,
-                        "o3": measurement.o3
-                    },
-                    "weather": {
-                        "temperature": measurement.temperature,
-                        "humidity": measurement.humidity,
-                        "wind_speed": measurement.wind_speed,
-                        "wind_direction": measurement.wind_direction,
-                        "pressure": measurement.pressure
-                    },
-                    "health_assessment": {
-                        "risk_level": health_assessment.risk_level,
-                        "recommendations": health_assessment.health_recommendations,
-                        "sensitive_groups_warning": health_assessment.sensitive_groups_warning,
-                        "outdoor_activity_recommendation": health_assessment.outdoor_activity_recommendation
-                    }
-                }
-                return format_api_response(response_data)
-
-            return jsonify(handle_api_error(ValueError("No local historical data available for location"))), 404
-
-        # Try WAQI first (more comprehensive global coverage)
-        if waqi_service.is_available():
-            measurement = waqi_service.get_current_air_quality_by_coords(
-                coords['lat'], coords['lon'], source_location
-            )
-            if measurement:
-                data_source = 'WAQI'
-                print(f"Using WAQI data for {source_location}")
-
-        # Fall back to OpenWeather if WAQI fails or is unavailable
+        from services.openmeteo_service import fetch_openmeteo_realtime, store_measurements
+        measurement = fetch_openmeteo_realtime({
+            'name': source_location,
+            'lat': coords['lat'],
+            'lon': coords['lon'],
+        })
         if not measurement:
-            measurement = openweather_service.get_current_air_quality(
-                coords['lat'], coords['lon'], source_location
-            )
-            if measurement:
-                data_source = 'OpenWeather'
-                print(f"Using OpenWeather data for {source_location}")
+            return jsonify(handle_api_error(ValueError("No current CPCB-method AQI estimate is available from Open-Meteo"))), 503
 
-        # Last fallback: building from existing database records only
-        if not measurement:
-            measurements_collection = db['air_quality_measurements']
-            last_doc = measurements_collection.find_one(
-                {"location": source_location},
-                sort=[("timestamp", -1)]
-            )
-            if last_doc:
-                measurement = AirQualityMeasurement(
-                    location=last_doc.get('location', source_location),
-                    timestamp=last_doc.get('timestamp', datetime.now()),
-                    pm25=last_doc.get('pm25', 0),
-                    pm10=last_doc.get('pm10', 0),
-                    no2=last_doc.get('no2', 0),
-                    so2=last_doc.get('so2', 0),
-                    co=last_doc.get('co', 0),
-                    o3=last_doc.get('o3', 0),
-                    aqi=last_doc.get('aqi', 0),
-                    temperature=last_doc.get('temperature', 0),
-                    humidity=last_doc.get('humidity', 0),
-                    wind_speed=last_doc.get('wind_speed', 0),
-                    wind_direction=last_doc.get('wind_direction', 0),
-                    pressure=last_doc.get('pressure', 0)
-                )
-                data_source = 'LocalDB'
-                print(f"Using local DB measurement for {source_location}")
-
-        if not measurement:
-            return jsonify(handle_api_error(ValueError("Failed to fetch current air quality data from all sources"))), 503
-        
-        # Store measurement
-        if data_source == 'WAQI':
-            waqi_service.store_measurement(measurement)
-        else:
-            openweather_service.store_measurement(measurement)
-        
-        # Assess health risk
-        health_assessment = assess_health_risk(measurement.aqi)
-        
+        store_measurements([measurement])
+        health_assessment = assess_health_risk(measurement['aqi'])
         response_data = {
-            "location": measurement.location,
-            "timestamp": measurement.timestamp.isoformat(),
-            "data_source": data_source,  # Indicate which API was used
+            "location": measurement['location'],
+            "timestamp": measurement['timestamp'].isoformat(),
+            "data_source": measurement['data_source'],
+            "aqi_standard": "CPCB India AQI calculation method (modeled estimate; not CPCB station data)",
+            "data_quality": "model_estimate",
             "air_quality": {
-                "aqi": measurement.aqi,
-                "pm25": measurement.pm25,
-                "pm10": measurement.pm10,
-                "no2": measurement.no2,
-                "so2": measurement.so2,
-                "co": measurement.co,
-                "o3": measurement.o3
+                "aqi": measurement['aqi'],
+                "pm25": measurement['pm25'],
+                "pm10": measurement['pm10'],
+                "no2": measurement['no2'],
+                "so2": measurement['so2'],
+                "co": measurement['co'],
+                "o3": measurement['o3']
             },
             "weather": {
-                "temperature": measurement.temperature,
-                "humidity": measurement.humidity,
-                "wind_speed": measurement.wind_speed,
-                "wind_direction": measurement.wind_direction,
-                "pressure": measurement.pressure
+                "temperature": measurement['temperature'],
+                "humidity": measurement['humidity'],
+                "wind_speed": measurement['wind_speed'],
+                "wind_direction": measurement['wind_direction'],
+                "pressure": measurement['pressure']
             },
             "health_assessment": {
                 "risk_level": health_assessment.risk_level,
@@ -267,7 +171,6 @@ def get_current_air_quality(location):
                 "outdoor_activity_recommendation": health_assessment.outdoor_activity_recommendation
             }
         }
-        
         return format_api_response(response_data)
         
     except Exception as e:
@@ -288,14 +191,13 @@ def get_historical_data(location):
         measurements_collection = db['air_quality_measurements']
         
         # Calculate date range
-        end_date = datetime.now()
+        end_date = datetime.utcnow()
         start_date = end_date - timedelta(days=days)
         
         # Query historical data
-        cursor = measurements_collection.find({
-            "location": location,
-            "timestamp": {"$gte": start_date, "$lte": end_date}
-        }).sort("timestamp", 1)
+        cursor = measurements_collection.find(
+            measurement_query(location, start_date, end_date)
+        ).sort("timestamp", 1)
         
         historical_data = []
         for doc in cursor:
@@ -326,111 +228,68 @@ def get_historical_data(location):
 
 @app.route('/api/forecast/<location>', methods=['GET'])
 def get_air_quality_forecast(location):
-    """Get air quality forecast for a location (supports up to 7 days)"""
+    """Get up to 72 hours of CPCB-method estimates from the Open-Meteo forecast."""
     try:
         lat = request.args.get('lat', type=float)
         lon = request.args.get('lon', type=float)
-        
-        if lat is not None and lon is not None:
-            # Use provided coordinates - but for forecast, we need historical data
-            # For now, we'll use the location name for forecast since it requires historical data
-            pass
+        if (lat is None) != (lon is None):
+            return jsonify(handle_api_error(ValueError("Both latitude and longitude are required"))), 400
+
+        hours = request.args.get('hours', 72, type=int)
+        if not 1 <= hours <= 72:
+            return jsonify(handle_api_error(ValueError("hours must be between 1 and 72"))), 400
+
+        if lat is not None:
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                return jsonify(handle_api_error(ValueError("Latitude or longitude is outside the valid range"))), 400
+            city = {"name": location, "lat": lat, "lon": lon}
         else:
-            # Normalize location name to match database
             location = normalize_location_name(location)
-        
-        # Get query parameters
-        hours = request.args.get('hours', 168, type=int)  # Default to 7 days
-        hours = min(hours, 168)  # Limit to 168 hours (7 days)
-        model_type = request.args.get('model', 'ensemble')  # ensemble, arima, or lstm
-        
-        db = db_config.connect()
-        measurements_collection = db['air_quality_measurements']
-        
-        # Get recent historical data for model training
-        # Use 14 days for better 7-day forecasts
-        end_date = datetime.now()
-        start_date = end_date - timedelta(days=14)  # Use last 14 days for training
-        
-        cursor = measurements_collection.find({
-            "location": location,
-            "timestamp": {"$gte": start_date, "$lte": end_date}
-        }).sort("timestamp", 1)
-        
-        historical_aqi = [doc['aqi'] for doc in cursor]
-        
-        # Validate sufficient data
-        min_required = max(48, hours * 2)
+            db = db_config.connect()
+            location_doc = db['locations'].find_one({"city_name": location})
+            if not location_doc:
+                return jsonify(handle_api_error(ValueError(f"Location '{location}' was not found"))), 404
+            coords = location_doc['coordinates']
+            city = {"name": location_doc['city_name'], "lat": coords['lat'], "lon": coords['lon']}
 
-        if len(historical_aqi) < min_required:
-            # Use existing recent data instead of failing when API/model integration is not available
-            if historical_aqi:
-                last_aqi = historical_aqi[-1]
-            else:
-                last_doc = measurements_collection.find_one({"location": location}, sort=[("timestamp", -1)])
-                last_aqi = last_doc['aqi'] if last_doc else 0
+        from services.openmeteo_service import fetch_openmeteo_forecast
+        forecast_measurements = fetch_openmeteo_forecast(city, hours)
+        if not forecast_measurements:
+            return jsonify(handle_api_error(ValueError("No CPCB-method forecast estimates are currently available"))), 503
 
-            forecast_values = [last_aqi] * hours
-            forecast_results = {
-                'model_type': 'LocalFallback',
-                'forecasts': forecast_values,
-                'confidence_scores': [50] * hours,
-                'training_metrics': { 'method': 'fallback', 'samples': len(historical_aqi) }
-            }
-        else:
-            # Generate forecast based on model type
-            if model_type == 'ensemble':
-                ef = get_ensemble_forecaster()
-                if ef is None:
-                    return jsonify(handle_api_error(ValueError("ML forecaster not available"))), 500
-                forecast_results = ef.predict_air_quality(historical_aqi, hours)
-            elif model_type == 'arima':
-                from ml_models.arima_model import ARIMAForecaster
-                arima_forecaster = ARIMAForecaster()
-                forecast_results = arima_forecaster.predict_air_quality(historical_aqi, hours)
-            elif model_type == 'lstm':
-                from ml_models.lstm_model import LSTMForecaster
-                lstm_forecaster = LSTMForecaster()
-                forecast_results = lstm_forecaster.predict_air_quality(historical_aqi, hours)
-            else:
-                return jsonify(handle_api_error(ValueError("Invalid model type"))), 400
-            return jsonify(handle_api_error(ValueError(forecast_results['error']))), 500
-        
-        # Create forecast timestamps
-        forecast_timestamps = []
-        current_time = datetime.now()
-        for i in range(len(forecast_results['forecasts'])):
-            forecast_time = current_time + timedelta(hours=i+1)
-            forecast_timestamps.append(forecast_time.isoformat())
-        
-        # Assess health risks for forecasted values
-        health_forecasts = []
-        for aqi_value in forecast_results['forecasts']:
-            health_assessment = assess_health_risk(int(aqi_value))
-            health_forecasts.append({
-                "risk_level": health_assessment.risk_level,
-                "recommendations": health_assessment.health_recommendations
+        forecasts = []
+        for measurement in forecast_measurements:
+            assessment = assess_health_risk(measurement['aqi'])
+            forecasts.append({
+                "timestamp": measurement["timestamp"].isoformat() + "Z",
+                "predicted_aqi": measurement["aqi"],
+                "confidence_score": None,
+                "pollutants": {
+                    "pm25": measurement["pm25"],
+                    "pm10": measurement["pm10"],
+                    "no2": measurement["no2"],
+                    "so2": measurement["so2"],
+                    "co": measurement["co"],
+                    "o3": measurement["o3"],
+                },
+                "health_assessment": {
+                    "risk_level": assessment.risk_level,
+                    "recommendations": assessment.health_recommendations,
+                    "sensitive_groups_warning": assessment.sensitive_groups_warning,
+                    "outdoor_activity_recommendation": assessment.outdoor_activity_recommendation,
+                },
             })
-        
+
         response_data = {
-            "location": location,
-            "model_type": forecast_results['model_type'],
-            "forecast_horizon": f"{hours} hours ({hours // 24} days)" if hours >= 24 else f"{hours} hours",
-            "forecasts": [
-                {
-                    "timestamp": timestamp,
-                    "predicted_aqi": int(aqi),
-                    "confidence_score": confidence,
-                    "health_assessment": health_forecast
-                }
-                for timestamp, aqi, confidence, health_forecast in zip(
-                    forecast_timestamps,
-                    forecast_results['forecasts'],
-                    forecast_results['confidence_scores'],
-                    health_forecasts
-                )
-            ],
-            "model_performance": forecast_results.get('training_metrics', {})
+            "location": city["name"],
+            "model_type": "Open-Meteo CAMS forecast",
+            "forecast_horizon": "{} hours".format(hours),
+            "data_source": "Open-Meteo CAMS model estimate",
+            "aqi_standard": "CPCB India AQI calculation method (estimated; not CPCB station data)",
+            "data_quality": "model_estimate",
+            "confidence_score": None,
+            "confidence_note": "Open-Meteo does not provide a calibrated confidence score.",
+            "forecasts": forecasts,
         }
         
         return format_api_response(response_data)
@@ -450,7 +309,7 @@ def get_health_risk_assessment(location):
         
         # Get latest measurement
         latest_measurement = measurements_collection.find_one(
-            {"location": location},
+            measurement_query(location),
             sort=[("timestamp", -1)]
         )
         
@@ -494,13 +353,12 @@ def get_analytics(location):
         measurements_collection = db['air_quality_measurements']
         
         # Get data for the last 30 days
-        end_date = datetime.now()
+        end_date = datetime.utcnow()
         start_date = end_date - timedelta(days=30)
         
-        cursor = measurements_collection.find({
-            "location": location,
-            "timestamp": {"$gte": start_date, "$lte": end_date}
-        }).sort("timestamp", 1)
+        cursor = measurements_collection.find(
+            measurement_query(location, start_date, end_date)
+        ).sort("timestamp", 1)
         
         measurements = list(cursor)
         
@@ -529,11 +387,11 @@ def get_analytics(location):
             },
             "air_quality_distribution": {
                 "good": len([aqi for aqi in aqi_values if aqi <= 50]),
-                "moderate": len([aqi for aqi in aqi_values if 51 <= aqi <= 100]),
-                "unhealthy_sensitive": len([aqi for aqi in aqi_values if 101 <= aqi <= 150]),
-                "unhealthy": len([aqi for aqi in aqi_values if 151 <= aqi <= 200]),
-                "very_unhealthy": len([aqi for aqi in aqi_values if 201 <= aqi <= 300]),
-                "hazardous": len([aqi for aqi in aqi_values if aqi > 300])
+                "satisfactory": len([aqi for aqi in aqi_values if 51 <= aqi <= 100]),
+                "moderate": len([aqi for aqi in aqi_values if 101 <= aqi <= 200]),
+                "poor": len([aqi for aqi in aqi_values if 201 <= aqi <= 300]),
+                "very_poor": len([aqi for aqi in aqi_values if 301 <= aqi <= 400]),
+                "severe": len([aqi for aqi in aqi_values if aqi > 400])
             },
             "trend": "improving" if len(aqi_values) > 1 and aqi_values[-1] < aqi_values[0] else "worsening"
         }
@@ -547,19 +405,18 @@ def get_analytics(location):
 def get_model_performance():
     """Get model performance metrics"""
     try:
-        location = request.args.get('location', 'New York')
+        location = normalize_location_name(request.args.get('location', 'Delhi'))
         
         db = db_config.connect()
         measurements_collection = db['air_quality_measurements']
         
         # Get historical data
-        end_date = datetime.now()
+        end_date = datetime.utcnow()
         start_date = end_date - timedelta(days=14)  # 2 weeks of data
         
-        cursor = measurements_collection.find({
-            "location": location,
-            "timestamp": {"$gte": start_date, "$lte": end_date}
-        }).sort("timestamp", 1)
+        cursor = measurements_collection.find(
+            measurement_query(location, start_date, end_date)
+        ).sort("timestamp", 1)
         
         historical_aqi = [doc['aqi'] for doc in cursor]
         
@@ -592,7 +449,7 @@ def get_detailed_health_risk(location):
         
         # Get latest measurement
         latest_measurement = measurements_collection.find_one(
-            {"location": location},
+            measurement_query(location),
             sort=[("timestamp", -1)]
         )
         
@@ -651,23 +508,16 @@ def get_health_alerts(location):
         
         # Get current AQI
         latest_measurement = measurements_collection.find_one(
-            {"location": location},
+            measurement_query(location),
             sort=[("timestamp", -1)]
         )
         
         if not latest_measurement:
             return jsonify(handle_api_error(ValueError(f"No data found for location '{location}'"))), 404
         
-        # Get forecast data for alert generation
-        try:
-            forecast_response = requests.get(f"http://localhost:5000/api/forecast/{location}?hours=24")
-            forecast_data = forecast_response.json().get('data', {}).get('forecasts', []) if forecast_response.status_code == 200 else []
-        except:
-            forecast_data = []
-        
         # Generate alerts
         alerts = health_risk_service.generate_health_alert(
-            location, latest_measurement['aqi'], forecast_data
+            location, latest_measurement['aqi'], []
         )
         
         return format_api_response(alerts or {'alerts': []})
@@ -722,7 +572,7 @@ def chatbot_suggestions(location):
         
         # Get latest measurement
         latest_measurement = measurements_collection.find_one(
-            {"location": location},
+            measurement_query(location),
             sort=[("timestamp", -1)]
         )
         
@@ -763,7 +613,7 @@ def chatbot_analyze(location):
         
         # Get latest measurement
         latest_measurement = measurements_collection.find_one(
-            {"location": location},
+            measurement_query(location),
             sort=[("timestamp", -1)]
         )
         
@@ -902,31 +752,30 @@ def realtime_status():
 
 @app.route('/api/realtime/current/<location>', methods=['GET'])
 def get_realtime_current(location):
-    """Force fetch fresh real-time data for a specific location"""
+    """Fetch the current Open-Meteo rolling CPCB-method estimate for a monitored city."""
     try:
-        from services.realtime_collector_service import realtime_collector_service
-        
-        # Normalize location name
+        from services.openmeteo_service import CITIES, fetch_openmeteo_realtime, store_measurements
+
         location = normalize_location_name(location)
-        
-        # Find city in the list
-        city = next((c for c in realtime_collector_service.cities if c['name'] == location), None)
-        
+        city = next((item for item in CITIES if item['name'].lower() == location.lower()), None)
         if not city:
             return jsonify(handle_api_error(ValueError(f"Location '{location}' not found"))), 404
-        
-        # Fetch fresh data
-        measurement = realtime_collector_service.fetch_current_aqi(city)
-        
+
+        measurement = fetch_openmeteo_realtime(city)
         if measurement:
-            # Store it
-            realtime_collector_service.store_measurement(measurement)
-            
-            # Return the data
+            store_measurements([measurement])
+            health_assessment = assess_health_risk(measurement['aqi'])
             return format_api_response({
                 'location': measurement['location'],
                 'timestamp': measurement['timestamp'].isoformat(),
                 'aqi': measurement['aqi'],
+                'aqi_standard': 'CPCB India AQI calculation method (modeled estimate; not CPCB station data)',
+                'health_assessment': {
+                    'risk_level': health_assessment.risk_level,
+                    'recommendations': health_assessment.health_recommendations,
+                    'sensitive_groups_warning': health_assessment.sensitive_groups_warning,
+                    'outdoor_activity_recommendation': health_assessment.outdoor_activity_recommendation,
+                },
                 'pollutants': {
                     'pm25': measurement['pm25'],
                     'pm10': measurement['pm10'],
@@ -944,10 +793,74 @@ def get_realtime_current(location):
                 'data_source': measurement['data_source']
             })
         else:
-            return jsonify(handle_api_error(ValueError("Failed to fetch real-time data"))), 500
+            return jsonify(handle_api_error(ValueError("No current CPCB-method AQI estimate is available from Open-Meteo"))), 503
         
     except Exception as e:
         return jsonify(handle_api_error(e)), 500
+
+
+# ============================================================================
+# OPEN-METEO FREE API ENDPOINTS (No API key required)
+# ============================================================================
+
+@app.route('/api/openmeteo/realtime', methods=['POST'])
+def collect_openmeteo_realtime():
+    """Collect real-time AQ data from Open-Meteo (free) for all cities"""
+    try:
+        from services.openmeteo_service import collect_realtime_all
+        result = collect_realtime_all()
+        return format_api_response(result)
+    except Exception as e:
+        return jsonify(handle_api_error(e)), 500
+
+@app.route('/api/openmeteo/seed', methods=['POST'])
+def seed_openmeteo_data():
+    """
+    Seed MongoDB with historical Open-Meteo data for ML training.
+    Fetches up to 30 days of hourly AQ+weather for all monitored cities.
+    """
+    try:
+        from services.openmeteo_service import seed_historical_data
+        payload = request.get_json(silent=True) or {}
+        days = payload.get('days', 30)
+        days = min(max(int(days), 1), 30)
+        result = seed_historical_data(days=days)
+        total = sum(r.get('stored', 0) for r in result.values())
+        response_data = {
+            'message': f'Seeded {total} records from Open-Meteo',
+            'days': days,
+            'cities': result
+        }
+        if any(city_result.get('error') for city_result in result.values()):
+            return jsonify({
+                'status': 'error',
+                'message': 'Open-Meteo seeding failed for one or more cities',
+                'data': response_data
+            }), 502
+        return format_api_response(response_data)
+    except Exception as e:
+        return jsonify(handle_api_error(e)), 500
+
+@app.route('/api/openmeteo/status', methods=['GET'])
+def openmeteo_status():
+    """Check if Open-Meteo API is reachable"""
+    try:
+        import requests as req
+        resp = req.get(
+            'https://air-quality-api.open-meteo.com/v1/air-quality'
+            '?latitude=17.385&longitude=78.4867&current=pm2_5&timezone=auto',
+            timeout=5
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            return format_api_response({
+                'status': 'online',
+                'pm25_hyderabad': data.get('current', {}).get('pm2_5'),
+                'api': 'Open-Meteo Air Quality (Free, no key required)'
+            })
+        return format_api_response({'status': 'error', 'code': resp.status_code})
+    except Exception as e:
+        return jsonify(handle_api_error(e)), 503
 
 
 @app.errorhandler(404)

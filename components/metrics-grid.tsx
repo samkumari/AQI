@@ -6,34 +6,60 @@ import { TrendingUp, TrendingDown, Minus } from "lucide-react"
 
 interface MetricsGridProps {
   location: string
+  coordinates?: { lat: number; lon: number }
 }
 
 interface Analytics {
-  aqi_statistics: {
+  summary?: {
+    average_aqi?: number
+    current_aqi?: number
+    max_aqi?: number
+    min_aqi?: number
+    trend?: string
+    change_pct?: number
+  }
+  // Legacy Flask fields (kept for backward compat)
+  aqi_statistics?: {
     average: number
     minimum: number
     maximum: number
     current: number
   }
-  pm25_statistics: {
+  pm25_statistics?: {
     average: number
     minimum: number
     maximum: number
     current: number
   }
-  air_quality_distribution: {
-    good: number
-    moderate: number
-    unhealthy_sensitive: number
-    unhealthy: number
-    very_unhealthy: number
-    hazardous: number
+  aqi_distribution?: {
+    good?: number
+    satisfactory?: number
+    moderate?: number
+    poor?: number
+    very_poor?: number
+    severe?: number
+    unhealthy_sensitive?: number
+    unhealthy?: number
+    very_unhealthy?: number
+    hazardous?: number
   }
-  trend: string
+  air_quality_distribution?: {
+    good?: number
+    satisfactory?: number
+    moderate?: number
+    poor?: number
+    very_poor?: number
+    severe?: number
+    unhealthy_sensitive?: number
+    unhealthy?: number
+    very_unhealthy?: number
+    hazardous?: number
+  }
+  trend?: string
   total_measurements: number
 }
 
-export function MetricsGrid({ location }: MetricsGridProps) {
+export function MetricsGrid({ location, coordinates }: MetricsGridProps) {
   const [analytics, setAnalytics] = useState<Analytics | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -41,7 +67,14 @@ export function MetricsGrid({ location }: MetricsGridProps) {
     const fetchAnalytics = async () => {
       try {
         setLoading(true)
-        const response = await fetch(`/api/analytics/${location}`)
+        const query = new URLSearchParams()
+        if (coordinates) {
+          query.set("lat", String(coordinates.lat))
+          query.set("lon", String(coordinates.lon))
+        }
+        const queryString = query.toString()
+        const suffix = queryString ? `?${queryString}` : ""
+        const response = await fetch(`/api/analytics/${encodeURIComponent(location)}${suffix}`)
 
         if (!response.ok) {
           throw new Error(`HTTP error! status: ${response.status}`)
@@ -51,30 +84,7 @@ export function MetricsGrid({ location }: MetricsGridProps) {
 
         if (result.status === "success") {
           const data = result.data
-          setAnalytics({
-            aqi_statistics: {
-              average: 75,
-              minimum: 25,
-              maximum: 150,
-              current: data.summary.current_aqi,
-            },
-            pm25_statistics: {
-              average: 35,
-              minimum: 10,
-              maximum: 85,
-              current: data.pollutants.pm25.value,
-            },
-            air_quality_distribution: {
-              good: 12,
-              moderate: 15,
-              unhealthy_sensitive: 3,
-              unhealthy: 0,
-              very_unhealthy: 0,
-              hazardous: 0,
-            },
-            trend: data.summary.trend,
-            total_measurements: 720, // 30 days * 24 hours
-          })
+          setAnalytics(data as Analytics)
         }
       } catch (error) {
         console.error("Error fetching analytics:", error)
@@ -84,7 +94,7 @@ export function MetricsGrid({ location }: MetricsGridProps) {
     }
 
     fetchAnalytics()
-  }, [location])
+  }, [location, coordinates?.lat, coordinates?.lon])
 
   if (loading) {
     return (
@@ -151,7 +161,9 @@ export function MetricsGrid({ location }: MetricsGridProps) {
           {/* Key Metrics */}
           <div className="grid grid-cols-2 gap-4">
             <div className="text-center p-4 bg-muted/50 rounded-lg">
-              <div className="text-2xl font-bold text-primary">{Math.round(analytics.aqi_statistics.average)}</div>
+              <div className="text-2xl font-bold text-primary">
+                {Math.round(analytics.summary?.average_aqi ?? analytics.aqi_statistics?.average ?? 0)}
+              </div>
               <div className="text-sm text-muted-foreground">Average AQI</div>
             </div>
 
@@ -164,10 +176,12 @@ export function MetricsGrid({ location }: MetricsGridProps) {
           {/* Trend */}
           <div className="flex items-center justify-between p-4 bg-muted/30 rounded-lg">
             <div className="flex items-center gap-2">
-              {getTrendIcon(analytics.trend)}
+              {getTrendIcon(analytics.summary?.trend || analytics.trend || 'stable')}
               <span className="font-medium">30-Day Trend</span>
             </div>
-            <span className={`capitalize font-semibold ${getTrendColor(analytics.trend)}`}>{analytics.trend}</span>
+            <span className={`capitalize font-semibold ${getTrendColor(analytics.summary?.trend || analytics.trend || 'stable')}`}>
+              {analytics.summary?.trend || analytics.trend || 'stable'}
+            </span>
           </div>
 
           {/* AQI Range */}
@@ -176,15 +190,21 @@ export function MetricsGrid({ location }: MetricsGridProps) {
             <div className="space-y-2">
               <div className="flex justify-between text-sm">
                 <span>Minimum</span>
-                <span className="font-semibold">{Math.round(analytics.aqi_statistics.minimum)}</span>
+                <span className="font-semibold">
+                  {Math.round(analytics.summary?.min_aqi ?? analytics.aqi_statistics?.minimum ?? 0)}
+                </span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>Maximum</span>
-                <span className="font-semibold">{Math.round(analytics.aqi_statistics.maximum)}</span>
+                <span className="font-semibold">
+                  {Math.round(analytics.summary?.max_aqi ?? analytics.aqi_statistics?.maximum ?? 0)}
+                </span>
               </div>
               <div className="flex justify-between text-sm">
-                <span>Current</span>
-                <span className="font-semibold">{Math.round(analytics.aqi_statistics.current)}</span>
+                <span>Average</span>
+                <span className="font-semibold">
+                  {Math.round(analytics.summary?.average_aqi ?? analytics.aqi_statistics?.average ?? 0)}
+                </span>
               </div>
             </div>
           </div>
@@ -193,36 +213,31 @@ export function MetricsGrid({ location }: MetricsGridProps) {
           <div>
             <h4 className="font-medium mb-3">Air Quality Distribution</h4>
             <div className="space-y-2">
-              <div className="flex justify-between items-center text-sm">
-                <span className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-green-500"></div>
-                  Good
-                </span>
-                <span className="font-semibold">{analytics.air_quality_distribution.good} days</span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-yellow-500"></div>
-                  Moderate
-                </span>
-                <span className="font-semibold">{analytics.air_quality_distribution.moderate} days</span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-orange-500"></div>
-                  Unhealthy (Sensitive)
-                </span>
-                <span className="font-semibold">{analytics.air_quality_distribution.unhealthy_sensitive} days</span>
-              </div>
-              {analytics.air_quality_distribution.unhealthy > 0 && (
-                <div className="flex justify-between items-center text-sm">
-                  <span className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-red-500"></div>
-                    Unhealthy
-                  </span>
-                  <span className="font-semibold">{analytics.air_quality_distribution.unhealthy} days</span>
-                </div>
-              )}
+              {(() => {
+                const dist = analytics.aqi_distribution || analytics.air_quality_distribution || {}
+                const categories = [
+                  { label: "Good", count: dist.good ?? 0, color: "bg-green-500" },
+                  { label: "Satisfactory", count: dist.satisfactory ?? 0, color: "bg-lime-500" },
+                  { label: "Moderate", count: dist.moderate ?? 0, color: "bg-yellow-500" },
+                  { label: "Poor", count: dist.poor ?? 0, color: "bg-orange-500" },
+                  { label: "Very Poor", count: dist.very_poor ?? 0, color: "bg-red-500" },
+                  { label: "Severe", count: dist.severe ?? 0, color: "bg-purple-600" },
+                ]
+                const total = categories.reduce((sum, category) => sum + category.count, 0) || 1
+                return (
+                  <>
+                    {categories.map((category) => (
+                      <div key={category.label} className="flex justify-between items-center text-sm">
+                        <span className="flex items-center gap-2">
+                          <div className={`w-3 h-3 rounded-full ${category.color}`} />
+                          {category.label}
+                        </span>
+                        <span className="font-semibold">{category.count} ({Math.round(category.count / total * 100)}%)</span>
+                      </div>
+                    ))}
+                  </>
+                )
+              })()}
             </div>
           </div>
         </div>
