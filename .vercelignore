@@ -1,3 +1,10 @@
 # The Flask service runs separately; Vercel hosts the Next.js app and API routes.
 *.py
 requirements*.txt
+.env*
+.venv/
+.venv-*/
+venv/
+env/
+ml_models/
+models/

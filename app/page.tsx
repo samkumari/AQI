@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -28,9 +28,13 @@ import {
   User,
   LogOut,
   Map,
+  LocateFixed,
+  Volume2,
+  VolumeX,
 } from "lucide-react"
 import { useAirQuality } from "@/hooks/use-air-quality"
 import { useRealtimeAlerts } from "@/hooks/use-realtime-alerts"
+import { useAQIAlert } from "@/hooks/use-aqi-alert"
 
 export default function AirQualityDashboard() {
   const [selectedLocation, setSelectedLocation] = useState("Hyderabad")
@@ -41,6 +45,13 @@ export default function AirQualityDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [user, setUser] = useState<{ name: string; email: string } | null>(null)
   const [showMapSelector, setShowMapSelector] = useState(false)
+  const [geoStatus, setGeoStatus] = useState<"idle" | "loading" | "success" | "error">("idle")
+  const [geoMessage, setGeoMessage] = useState<string | null>(null)
+  const [alertSoundEnabled, setAlertSoundEnabled] = useState(false)
+  const geoMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const locationWatchIdRef = useRef<number | null>(null)
+  const firstLiveLocationRef = useRef(true)
+  const lastAppliedLiveLocationRef = useRef<{ lat: number; lon: number; updatedAt: number } | null>(null)
 
   const {
     data: currentData,
@@ -59,6 +70,98 @@ export default function AirQualityDashboard() {
 
   const { alerts, unreadCount, markAllAsRead } = useRealtimeAlerts(selectedLocation, selectedCoordinates)
 
+  // ----- AQI Alert Sound -----
+  const currentAQI = currentData?.air_quality?.aqi ?? null
+  const { getAudioContext, audioError } = useAQIAlert(currentAQI, {
+    threshold: 10,
+    enabled: alertSoundEnabled,
+    locationKey: selectedLocation,
+  })
+
+  const requestUserLocation = () => {
+    if (locationWatchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(locationWatchIdRef.current)
+      locationWatchIdRef.current = null
+      firstLiveLocationRef.current = true
+      lastAppliedLiveLocationRef.current = null
+      setGeoStatus("idle")
+      setGeoMessage("Live location tracking stopped. Your last location remains selected.")
+      if (geoMessageTimerRef.current) clearTimeout(geoMessageTimerRef.current)
+      geoMessageTimerRef.current = setTimeout(() => setGeoMessage(null), 5000)
+      return
+    }
+
+    if (!navigator.geolocation) {
+      setGeoStatus("error")
+      setGeoMessage("Geolocation not supported by your browser")
+      return
+    }
+    setGeoStatus("loading")
+    setGeoMessage("Waiting for permission to use your live location...")
+    firstLiveLocationRef.current = true
+    lastAppliedLiveLocationRef.current = null
+
+    try {
+      locationWatchIdRef.current = navigator.geolocation.watchPosition(
+        (position) => {
+          const { latitude, longitude } = position.coords
+          const now = Date.now()
+          const previous = lastAppliedLiveLocationRef.current
+          const distanceMeters = previous
+            ? Math.hypot(
+                (latitude - previous.lat) * 111_000,
+                (longitude - previous.lon) * 111_000 * Math.cos((latitude * Math.PI) / 180),
+              )
+            : Number.POSITIVE_INFINITY
+
+          if (!previous || distanceMeters >= 500 || now - previous.updatedAt >= 60_000) {
+            setSelectedCoordinates({ lat: latitude, lon: longitude })
+            lastAppliedLiveLocationRef.current = { lat: latitude, lon: longitude, updatedAt: now }
+          }
+          setSelectedLocation("My Location")
+          setGeoStatus("success")
+
+          if (firstLiveLocationRef.current) {
+            firstLiveLocationRef.current = false
+            setGeoMessage("Live location is active. AQI will update as your location changes.")
+            if (geoMessageTimerRef.current) clearTimeout(geoMessageTimerRef.current)
+            geoMessageTimerRef.current = setTimeout(() => setGeoMessage(null), 5000)
+          }
+        },
+        (err) => {
+          if (locationWatchIdRef.current !== null) {
+            navigator.geolocation.clearWatch(locationWatchIdRef.current)
+            locationWatchIdRef.current = null
+          }
+          setGeoStatus("error")
+          const msgs: Record<number, string> = {
+            1: "Location permission denied",
+            2: "Location unavailable",
+            3: "Location request timed out",
+          }
+          setGeoMessage(msgs[err.code] ?? "Failed to get location")
+          if (geoMessageTimerRef.current) clearTimeout(geoMessageTimerRef.current)
+          geoMessageTimerRef.current = setTimeout(() => setGeoMessage(null), 5000)
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+      )
+    } catch (error) {
+      setGeoStatus("error")
+      setGeoMessage(error instanceof Error ? error.message : "Unable to start live location tracking")
+    }
+  }
+
+  // Location is requested only after the user chooses to share it.
+  useEffect(() => {
+    return () => {
+      if (locationWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(locationWatchIdRef.current)
+        locationWatchIdRef.current = null
+      }
+      if (geoMessageTimerRef.current) clearTimeout(geoMessageTimerRef.current)
+    }
+  }, [])
+
   const handleLogin = () => {
     window.location.href = "/login"
   }
@@ -70,6 +173,15 @@ export default function AirQualityDashboard() {
   }
 
   const handleLocationChange = (location: string, coordinates?: { lat: number; lon: number }) => {
+    if (locationWatchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(locationWatchIdRef.current)
+      locationWatchIdRef.current = null
+      firstLiveLocationRef.current = true
+      lastAppliedLiveLocationRef.current = null
+      setGeoStatus("idle")
+      setGeoMessage(null)
+      if (geoMessageTimerRef.current) clearTimeout(geoMessageTimerRef.current)
+    }
     setSelectedLocation(location)
     setSelectedCoordinates(coordinates)
   }
@@ -145,16 +257,34 @@ export default function AirQualityDashboard() {
 
   return (
     <div className="min-h-screen bg-background">
+      {/* Geo / Alert status banner */}
+      {geoMessage && (
+        <div
+          className={`fixed top-0 left-0 right-0 z-[60] text-center text-sm py-2 px-4 transition-all ${
+            geoStatus === "error"
+              ? "bg-destructive text-destructive-foreground"
+              : geoStatus === "success"
+              ? "bg-green-600 text-white"
+              : "bg-primary text-primary-foreground"
+          }`}
+        >
+          {geoStatus === "loading" && (
+            <span className="inline-block animate-spin mr-2">⟳</span>
+          )}
+          {geoMessage}
+        </div>
+      )}
+
       {/* Header */}
       <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-50">
         <div className="container mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <div className="flex items-center gap-2">
                 <Wind className="h-6 w-6 text-primary" />
-                <h1 className="text-xl font-semibold text-balance">Air Quality Monitor</h1>
+                <h1 className="text-lg font-semibold text-balance sm:text-xl">Air Quality Monitor</h1>
               </div>
-              <Badge variant="secondary" className="text-xs">
+              <Badge variant="secondary" className="hidden text-xs sm:inline-flex">
                 Smart Cities
               </Badge>
               <div className="flex items-center gap-2">
@@ -172,22 +302,67 @@ export default function AirQualityDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               {unreadCount > 0 && (
-                <Button variant="outline" size="sm" onClick={markAllAsRead} className="relative bg-transparent">
+                <Button variant="outline" size="sm" onClick={markAllAsRead} className="relative bg-transparent" aria-label={`${unreadCount} unread alerts`}>
                   <Bell className="h-4 w-4" />
                   <Badge className="absolute -top-2 -right-2 h-5 w-5 p-0 text-xs">{unreadCount}</Badge>
                 </Button>
               )}
 
+              {/* Alert sound toggle */}
+              <Button
+                variant="outline"
+                size="sm"
+                title={alertSoundEnabled ? "Mute AQI alerts" : "Enable sounds for AQI increases of 10 points or more"}
+                aria-label={alertSoundEnabled ? "Mute AQI alerts" : "Enable sounds for AQI increases of 10 points or more"}
+                onClick={() => {
+                  if (alertSoundEnabled) {
+                    setAlertSoundEnabled(false)
+                  } else {
+                    if (getAudioContext()) setAlertSoundEnabled(true)
+                  }
+                }}
+                className="bg-transparent"
+              >
+                {alertSoundEnabled ? (
+                  <Volume2 className="h-4 w-4" />
+                ) : (
+                  <VolumeX className="h-4 w-4" />
+                )}
+              </Button>
+
+              {/* Use my location */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={requestUserLocation}
+                disabled={geoStatus === "loading"}
+                title={locationWatchIdRef.current === null ? "Start live location tracking while this page is open" : "Stop live location tracking"}
+                aria-label={locationWatchIdRef.current === null ? "Start live location tracking" : "Stop live location tracking"}
+                className="bg-transparent"
+              >
+                <LocateFixed
+                  className={`h-4 w-4 mr-2 ${
+                    geoStatus === "loading" ? "animate-pulse text-primary" :
+                    geoStatus === "success" ? "text-green-500" : ""
+                  }`}
+                />
+                <span className="hidden sm:inline">
+                  {geoStatus === "loading" ? "Locating..." : locationWatchIdRef.current !== null ? "Live location on" : "My Location"}
+                </span>
+              </Button>
+
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setShowMapSelector(!showMapSelector)}
+                title={showMapSelector ? "Hide map" : "Show map"}
+                aria-label={showMapSelector ? "Hide map" : "Show map"}
                 className="bg-transparent"
               >
                 <Map className="h-4 w-4 mr-2" />
-                {showMapSelector ? "Hide Map" : "Show Map"}
+                <span className="hidden sm:inline">{showMapSelector ? "Hide Map" : "Show Map"}</span>
               </Button>
 
               <Button
@@ -195,10 +370,12 @@ export default function AirQualityDashboard() {
                 size="sm"
                 onClick={refresh}
                 disabled={loading}
+                title="Refresh air-quality data"
+                aria-label="Refresh air-quality data"
                 className="min-w-[80px] bg-transparent"
               >
                 <RefreshCw className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`} />
-                {loading ? "Updating..." : "Refresh"}
+                <span className="hidden sm:inline">{loading ? "Updating..." : "Refresh"}</span>
               </Button>
 
               {isAuthenticated && user ? (
@@ -207,15 +384,15 @@ export default function AirQualityDashboard() {
                     <User className="h-3 w-3 mr-1" />
                     {user.name}
                   </Badge>
-                  <Button variant="outline" size="sm" onClick={handleLogout} className="bg-transparent">
+                  <Button variant="outline" size="sm" onClick={handleLogout} aria-label="Log out" className="bg-transparent">
                     <LogOut className="h-4 w-4 mr-2" />
-                    Logout
+                    <span className="hidden sm:inline">Logout</span>
                   </Button>
                 </div>
               ) : (
-                <Button variant="outline" size="sm" onClick={handleLogin} className="bg-transparent">
+                <Button variant="outline" size="sm" onClick={handleLogin} aria-label="Log in" className="bg-transparent">
                   <User className="h-4 w-4 mr-2" />
-                  Login
+                  <span className="hidden sm:inline">Login</span>
                 </Button>
               )}
             </div>
@@ -223,7 +400,13 @@ export default function AirQualityDashboard() {
         </div>
       </header>
 
-      <main className="container mx-auto px-4 py-6">
+      {audioError && (
+        <p role="alert" className="container mx-auto px-4 pt-3 text-sm text-destructive">
+          {audioError}
+        </p>
+      )}
+
+      <main className="container mx-auto px-3 py-5 sm:px-4 sm:py-6">
         {showMapSelector && (
           <div className="mb-6">
             <MapLocationSelector
@@ -346,16 +529,17 @@ export default function AirQualityDashboard() {
 
             {/* Main Dashboard Tabs */}
             <Tabs defaultValue="overview" className="space-y-6">
-              <TabsList className="grid w-full grid-cols-5">
-                <TabsTrigger value="overview">Overview</TabsTrigger>
-                <TabsTrigger value="realtime" className="flex items-center gap-2">
-                  <Radio className="h-4 w-4" />
-                  Real-time
+              <TabsList className="grid h-auto w-full grid-cols-5 gap-0.5">
+                <TabsTrigger value="overview" className="px-1 text-[11px] sm:px-2 sm:text-sm">Overview</TabsTrigger>
+                <TabsTrigger value="realtime" className="gap-1 px-1 text-[11px] sm:gap-2 sm:px-2 sm:text-sm">
+                  <Radio className="hidden h-4 w-4 sm:inline-block" />
+                  <span className="sm:hidden">Live</span>
+                  <span className="hidden sm:inline">Real-time</span>
                   {isConnected && <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />}
                 </TabsTrigger>
-                <TabsTrigger value="forecast">Forecast</TabsTrigger>
-                <TabsTrigger value="health">Health Risk</TabsTrigger>
-                <TabsTrigger value="analytics">Analytics</TabsTrigger>
+                <TabsTrigger value="forecast" className="px-1 text-[11px] sm:px-2 sm:text-sm">Forecast</TabsTrigger>
+                <TabsTrigger value="health" className="px-1 text-[11px] sm:px-2 sm:text-sm">Health</TabsTrigger>
+                <TabsTrigger value="analytics" className="px-1 text-[11px] sm:px-2 sm:text-sm">Analytics</TabsTrigger>
               </TabsList>
 
               <TabsContent value="overview" className="space-y-6">
@@ -412,7 +596,7 @@ export default function AirQualityDashboard() {
 
             {/* Footer */}
             <footer className="mt-12 pt-6 border-t border-border">
-              <div className="flex items-center justify-between text-sm text-muted-foreground">
+              <div className="flex flex-col gap-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:text-sm">
                 <div className="flex items-center gap-2">
                   Last updated: {lastUpdated?.toLocaleString() || "Never"}
                   {!isConnected && (
@@ -421,7 +605,7 @@ export default function AirQualityDashboard() {
                     </Badge>
                   )}
                 </div>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:justify-end sm:gap-4">
                   <span>Data: Open-Meteo CAMS model estimate</span>
                   <span>•</span>
                   <span>AQI: CPCB India method, not an official station reading</span>
