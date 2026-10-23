@@ -1,5 +1,5 @@
 // Custom hook for Gemini AI chatbot
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 
 interface Message {
     role: 'user' | 'assistant';
@@ -8,9 +8,9 @@ interface Message {
 }
 
 interface ChatbotOptions {
-    sessionId?: string;
     aqi?: number;
     location?: string;
+    language?: string;
     pollutants?: {
         pm25: number | null;
         pm10: number | null;
@@ -24,8 +24,25 @@ interface ChatbotOptions {
 export function useChatbot(options: ChatbotOptions = {}) {
     const [messages, setMessages] = useState<Message[]>([]);
     const [loading, setLoading] = useState(false);
+    const [historyLoading, setHistoryLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const sessionId = options.sessionId || 'default';
+
+    useEffect(() => {
+        let cancelled = false;
+        fetch('/api/chatbot/history')
+            .then(async response => {
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.message || 'Unable to load chat history.');
+                if (!cancelled && Array.isArray(result.messages)) setMessages(result.messages);
+            })
+            .catch(err => {
+                if (!cancelled) setError(err instanceof Error ? err.message : 'Unable to load chat history.');
+            })
+            .finally(() => {
+                if (!cancelled) setHistoryLoading(false);
+            });
+        return () => { cancelled = true; };
+    }, []);
 
     const sendMessage = useCallback(async (message: string) => {
         if (!message.trim()) return;
@@ -48,8 +65,8 @@ export function useChatbot(options: ChatbotOptions = {}) {
                     'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({
-                    session_id: sessionId,
                     message,
+                    language: options.language || 'auto',
                     aqi: options.aqi,
                     location: options.location,
                     pollutants: options.pollutants,
@@ -75,17 +92,10 @@ export function useChatbot(options: ChatbotOptions = {}) {
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Unknown error occurred');
 
-            // Add error message
-            const errorMessage: Message = {
-                role: 'assistant',
-                content: 'Sorry, I encountered an error. Please try again.',
-                timestamp: new Date().toISOString(),
-            };
-            setMessages(prev => [...prev, errorMessage]);
         } finally {
             setLoading(false);
         }
-    }, [sessionId, options.aqi, options.location, options.pollutants]);
+    }, [options.aqi, options.location, options.pollutants, options.language]);
 
     const getHealthSuggestions = useCallback(async (location: string) => {
         setLoading(true);
@@ -160,7 +170,7 @@ export function useChatbot(options: ChatbotOptions = {}) {
 
     return {
         messages,
-        loading,
+        loading: loading || historyLoading,
         error,
         sendMessage,
         getHealthSuggestions,

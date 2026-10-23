@@ -32,6 +32,7 @@ interface AirQualityData {
 interface UseAirQualityOptions {
   location: string
   coordinates?: { lat: number; lon: number }
+  enabled?: boolean
   autoRefresh?: boolean
   refreshInterval?: number
   enableWebSocket?: boolean
@@ -40,6 +41,7 @@ interface UseAirQualityOptions {
 export function useAirQuality({
   location,
   coordinates,
+  enabled = true,
   autoRefresh = true,
   refreshInterval = 5 * 60 * 1000, // 5 minutes
   enableWebSocket = false, // Disabled WebSocket for Next.js environment
@@ -54,6 +56,8 @@ export function useAirQuality({
 
   const fetchData = useCallback(
     async (showLoading = true) => {
+      if (!enabled) return
+
       try {
         if (showLoading) setLoading(true)
         setError(null)
@@ -87,7 +91,7 @@ export function useAirQuality({
         if (showLoading) setLoading(false)
       }
     },
-    [location, coordinates],
+    [location, coordinates, enabled],
   )
 
   const refresh = useCallback(async () => {
@@ -100,11 +104,15 @@ export function useAirQuality({
 
   // Initial data fetch and setup
   useEffect(() => {
+    if (!enabled) {
+      setLoading(true)
+      return
+    }
     fetchData()
-  }, [fetchData])
+  }, [enabled, fetchData])
 
   useEffect(() => {
-    if (!autoRefresh) return
+    if (!enabled || !autoRefresh) return
 
     intervalRef.current = setInterval(() => {
       fetchData(false) // Background refresh without loading state
@@ -115,7 +123,7 @@ export function useAirQuality({
         clearInterval(intervalRef.current)
       }
     }
-  }, [autoRefresh, refreshInterval, fetchData])
+  }, [enabled, autoRefresh, refreshInterval, fetchData])
 
   return {
     data,

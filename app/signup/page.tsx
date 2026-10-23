@@ -27,6 +27,7 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [success, setSuccess] = useState(false)
+  const [verificationCode, setVerificationCode] = useState("")
 
   const handleInputChange = (field: string, value: string | boolean) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
@@ -61,16 +62,36 @@ export default function SignupPage() {
     setLoading(true)
 
     try {
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 2000))
-
-      // Mock successful registration
+      const response = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formData),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.message || "Registration failed.")
       setSuccess(true)
-      setTimeout(() => {
-        window.location.href = "/login"
-      }, 2000)
     } catch (err) {
-      setError("Registration failed. Please try again.")
+      setError(err instanceof Error ? err.message : "Registration failed. Please try again.")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleVerification = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoading(true)
+    setError("")
+    try {
+      const response = await fetch("/api/auth/verify-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: formData.email, code: verificationCode }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.message || "Email verification failed.")
+      window.location.href = "/"
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Email verification failed.")
     } finally {
       setLoading(false)
     }
@@ -81,12 +102,32 @@ export default function SignupPage() {
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-slate-900 flex items-center justify-center p-4">
         <Card className="w-full max-w-md bg-white/10 backdrop-blur-md border-white/20">
           <CardContent className="pt-6">
-            <div className="text-center space-y-4">
-              <CheckCircle className="h-16 w-16 text-green-400 mx-auto" />
-              <h2 className="text-2xl font-bold text-white">Account Created!</h2>
-              <p className="text-slate-300">Your account has been successfully created. Redirecting to login...</p>
-              <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-400 mx-auto"></div>
-            </div>
+            <form onSubmit={handleVerification} className="space-y-4">
+              <div className="text-center space-y-3">
+                <CheckCircle className="h-16 w-16 text-green-400 mx-auto" />
+                <h2 className="text-2xl font-bold text-white">Verify your email</h2>
+                <p className="text-slate-300">Enter the six-digit code sent to {formData.email}. The code expires in 10 minutes.</p>
+              </div>
+              {error && <p role="alert" className="text-sm text-red-200">{error}</p>}
+              <Input
+                aria-label="Email verification code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                placeholder="123456"
+                value={verificationCode}
+                onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, ""))}
+                className="bg-white/10 border-white/20 text-white text-center text-xl tracking-[0.5em]"
+                required
+              />
+              <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white" disabled={loading}>
+                {loading ? "Verifying..." : "Verify email and continue"}
+              </Button>
+              <Button type="button" variant="ghost" className="w-full text-slate-300" onClick={() => setSuccess(false)}>
+                Back to sign up
+              </Button>
+            </form>
           </CardContent>
         </Card>
       </div>

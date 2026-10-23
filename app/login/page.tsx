@@ -24,17 +24,16 @@ export default function LoginPage() {
     setError("")
 
     try {
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-
-      // Mock authentication - in real app, this would be an API call
-      if (email === "admin@airquality.com" && password === "admin123") {
-        window.location.href = "/"
-      } else {
-        setError("Invalid email or password")
-      }
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.message || "Sign in failed.")
+      window.location.href = "/"
     } catch (err) {
-      setError("Login failed. Please try again.")
+      setError(err instanceof Error ? err.message : "Sign in failed. Please try again.")
     } finally {
       setLoading(false)
     }
@@ -76,7 +75,7 @@ export default function LoginPage() {
                 <Input
                   id="email"
                   type="email"
-                  placeholder="admin@airquality.com"
+                  placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="bg-white/10 border-white/20 text-white placeholder:text-slate-400"
@@ -124,12 +123,6 @@ export default function LoginPage() {
               </p>
             </div>
 
-            {/* Demo Credentials */}
-            <div className="mt-4 p-3 bg-blue-500/20 border border-blue-500/30 rounded-md">
-              <p className="text-xs text-blue-200 text-center">
-                <strong>Demo:</strong> admin@airquality.com / admin123
-              </p>
-            </div>
           </CardContent>
         </Card>
 

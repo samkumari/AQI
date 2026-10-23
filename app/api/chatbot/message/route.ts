@@ -1,20 +1,66 @@
 import { type NextRequest, NextResponse } from "next/server"
+import { ObjectId } from "mongodb"
+import { getAuthenticatedUser } from "@/lib/server/auth"
+import { getChatCollection, getDatabase } from "@/lib/server/database"
 
-const GOOGLE_AI_API_KEY = process.env.GOOGLE_AI_API_KEY || ""
+export const runtime = "nodejs"
+
+const supportedLanguages: Record<string, string> = {
+  auto: "the language used by the user in their message",
+  en: "English",
+  hi: "Hindi",
+  te: "Telugu",
+  ta: "Tamil",
+  kn: "Kannada",
+  ml: "Malayalam",
+  mr: "Marathi",
+  bn: "Bengali",
+  gu: "Gujarati",
+  pa: "Punjabi",
+  or: "Odia",
+  ur: "Urdu",
+  as: "Assamese",
+  brx: "Bodo",
+  doi: "Dogri",
+  kok: "Konkani",
+  ks: "Kashmiri",
+  mai: "Maithili",
+  mni: "Manipuri",
+  sa: "Sanskrit",
+  sat: "Santali",
+  sd: "Sindhi",
+}
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getAuthenticatedUser(request)
+    if (!user) return NextResponse.json({ status: "error", message: "Sign in to use the assistant." }, { status: 401 })
+
     const body = await request.json()
     const { message, aqi, location, pollutants } = body
+    const language = typeof body.language === "string" && body.language in supportedLanguages
+      ? body.language
+      : user.preferredLanguage || "auto"
 
-    if (!message) {
-      return NextResponse.json({ status: "error", message: "Message is required" }, { status: 400 })
+    if (typeof message !== "string" || !message.trim() || message.length > 4000) {
+      return NextResponse.json({ status: "error", message: "Enter a message of up to 4,000 characters." }, { status: 400 })
     }
 
-    // Build context about air quality
-    let contextPrompt = `You are an AI Health Assistant specializing in air quality and its effects on health. 
-You help users understand air quality data and provide actionable health recommendations.
-Be concise, practical, and friendly. Format responses clearly.`
+    const database = await getDatabase()
+    const chatMessages = await getChatCollection()
+    const userId = new ObjectId(user._id)
+    const history = await chatMessages
+      .find({ userId }, { projection: { role: 1, content: 1 } })
+      .sort({ createdAt: -1 })
+      .limit(10)
+      .toArray()
+
+    let contextPrompt = `You are a friendly AI assistant specializing in air quality and its health impacts.
+Reply in ${supportedLanguages[language]}. If set to automatic, identify the language from the user's latest message and reply in that same language. Support English and Indian languages including Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Odia, Urdu, Assamese, Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Sanskrit, Santali, and Sindhi. If the user switches language, switch with them.
+Be concise, practical, and culturally relevant to India. Do not diagnose or replace a clinician. Format responses clearly.`
+    if (user.healthPreferences) {
+      contextPrompt += `\n\nThe user explicitly saved these health/accessibility preferences: ${user.healthPreferences}. Use them to personalize advice, but do not assume additional medical conditions.`
+    }
 
     if (location || aqi !== undefined || pollutants) {
       contextPrompt += `\n\nCurrent air quality context:`
@@ -30,68 +76,79 @@ Be concise, practical, and friendly. Format responses clearly.`
       }
     }
 
-    // Try Gemini API if key is available
-    if (GOOGLE_AI_API_KEY) {
-      try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GOOGLE_AI_API_KEY}`
+    const contents = [
+      ...history.reverse().map((entry) => ({
+        role: entry.role === "assistant" ? "model" : "user",
+        parts: [{ text: String(entry.content) }],
+      })),
+      { role: "user", parts: [{ text: message.trim() }] },
+    ]
 
-        const geminiResponse = await fetch(geminiUrl, {
+    let responseText: string
+    const apiKey = process.env.GOOGLE_AI_API_KEY
+    if (apiKey) {
+      const geminiResponse = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+        {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            system_instruction: {
-              parts: [{ text: contextPrompt }],
-            },
-            contents: [
-              {
-                parts: [{ text: message }],
-              },
-            ],
-            generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 512,
-            },
+            system_instruction: { parts: [{ text: contextPrompt }] },
+            contents,
+            generationConfig: { temperature: 0.7, maxOutputTokens: 512 },
           }),
-        })
+        },
+      )
 
-        if (geminiResponse.ok) {
-          const geminiData = await geminiResponse.json()
-          const responseText =
-            geminiData.candidates?.[0]?.content?.parts?.[0]?.text ||
-            generateFallbackResponse(message, aqi, location)
+      if (!geminiResponse.ok) {
+        console.error("Gemini chat API returned", geminiResponse.status)
+        return NextResponse.json(
+          { status: "error", message: "The assistant is temporarily unavailable. Please try again shortly." },
+          { status: 502 },
+        )
+      }
+      const geminiData = await geminiResponse.json()
+      responseText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text
+      if (!responseText) {
+        return NextResponse.json({ status: "error", message: "The assistant returned an empty response." }, { status: 502 })
+      }
+    } else {
+      responseText = generateFallbackResponse(message, aqi, location)
+    }
 
-          return NextResponse.json({
-            status: "success",
-            data: {
-              response: responseText,
-              timestamp: new Date().toISOString(),
-            },
-          })
-        }
-        // If API returns 429 (quota) or other errors, fall through to fallback
-        console.log(`Gemini API returned ${geminiResponse.status}, using fallback`)
-      } catch (apiErr) {
-        console.log("Gemini API call failed, using fallback:", apiErr)
+    const timestamp = new Date()
+    await database.collection("chat_messages").insertMany([
+      { userId, role: "user", content: message.trim(), location: typeof location === "string" ? location.slice(0, 120) : null, aqi: typeof aqi === "number" ? aqi : null, createdAt: timestamp },
+      { userId, role: "assistant", content: responseText, location: typeof location === "string" ? location.slice(0, 120) : null, aqi: typeof aqi === "number" ? aqi : null, createdAt: new Date(timestamp.getTime() + 1) },
+    ])
+    const messageCount = await chatMessages.countDocuments({ userId })
+    if (messageCount > 500) {
+      const oldMessages = await chatMessages
+        .find({ userId }, { projection: { _id: 1 } })
+        .sort({ createdAt: -1 })
+        .skip(500)
+        .toArray()
+      if (oldMessages.length > 0) {
+        await chatMessages.deleteMany({ _id: { $in: oldMessages.map((entry) => entry._id) } })
       }
     }
 
-    // Fallback: smart local responses
-    const fallbackResponse = generateFallbackResponse(message, aqi, location)
     return NextResponse.json({
       status: "success",
       data: {
-        response: fallbackResponse,
-        timestamp: new Date().toISOString(),
+        response: responseText,
+        timestamp: timestamp.toISOString(),
       },
     })
   } catch (error) {
     console.error("Chatbot API error:", error)
+    const message = error instanceof Error ? error.message : "Failed to process message"
     return NextResponse.json(
       {
         status: "error",
-        message: error instanceof Error ? error.message : "Failed to process message",
+        message,
       },
-      { status: 500 }
+      { status: message.includes("not configured") ? 503 : 500 },
     )
   }
 }

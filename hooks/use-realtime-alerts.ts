@@ -11,11 +11,16 @@ interface RealtimeAlert {
   timestamp: string
   location: string
   dismissed?: boolean
+  read?: boolean
 }
 
-export function useRealtimeAlerts(location: string, coordinates?: { lat: number; lon: number }) {
+export function useRealtimeAlerts(
+  location: string,
+  coordinates?: { lat: number; lon: number },
+  enabled = true,
+) {
   const [alerts, setAlerts] = useState<RealtimeAlert[]>([])
-  const [unreadCount, setUnreadCount] = useState(0)
+  const [error, setError] = useState<string | null>(null)
   const intervalRef = useRef<NodeJS.Timeout | null>(null)
 
   const addAlert = useCallback((alert: Omit<RealtimeAlert, "id" | "dismissed">) => {
@@ -23,10 +28,10 @@ export function useRealtimeAlerts(location: string, coordinates?: { lat: number;
       ...alert,
       id: `${Date.now()}-${Math.random()}`,
       dismissed: false,
+      read: false,
     }
 
-    setAlerts((prev) => [newAlert, ...prev].slice(0, 10)) // Keep last 10 alerts
-    setUnreadCount((prev) => prev + 1)
+    setAlerts((prev) => [newAlert, ...prev].slice(0, 10))
   }, [])
 
   const dismissAlert = useCallback((alertId: string) => {
@@ -34,7 +39,7 @@ export function useRealtimeAlerts(location: string, coordinates?: { lat: number;
   }, [])
 
   const markAllAsRead = useCallback(() => {
-    setUnreadCount(0)
+    setAlerts((prev) => prev.map((alert) => ({ ...alert, read: true })))
   }, [])
 
   const clearDismissedAlerts = useCallback(() => {
@@ -42,6 +47,8 @@ export function useRealtimeAlerts(location: string, coordinates?: { lat: number;
   }, [])
 
   const fetchAlerts = useCallback(async () => {
+    if (!enabled) return
+
     try {
       const query = new URLSearchParams()
       if (coordinates) {
@@ -52,26 +59,42 @@ export function useRealtimeAlerts(location: string, coordinates?: { lat: number;
       const response = await fetch(
         `/api/health-alerts/${encodeURIComponent(location)}${queryString ? `?${queryString}` : ""}`,
       )
-      if (!response.ok) return
+      if (!response.ok) {
+        const result = await response.json().catch(() => null)
+        throw new Error(result?.message || `Unable to load notifications (${response.status}).`)
+      }
 
       const result = await response.json()
       if (result.status === "success") {
         const alertsArray = Array.isArray(result.data) ? result.data : []
-        const newAlerts = alertsArray.filter(
-          (alert: RealtimeAlert) => !alerts.some((existing) => existing.id === alert.id),
-        )
-
-        if (newAlerts.length > 0) {
-          setAlerts((prev) => [...newAlerts, ...prev].slice(0, 10))
-          setUnreadCount((prev) => prev + newAlerts.length)
-        }
+        setError(null)
+        setAlerts((previous) => {
+          const known = new Set(
+            previous.map((alert) => [alert.location, alert.type, alert.severity, alert.title, alert.message].join("|")),
+          )
+          const newAlerts = alertsArray
+            .map((alert: RealtimeAlert) => ({
+              ...alert,
+              id: [alert.location, alert.type, alert.severity, alert.title, alert.message].join("|"),
+              read: false,
+              dismissed: false,
+            }))
+            .filter((alert: RealtimeAlert) => !known.has(alert.id))
+          return [...newAlerts, ...previous].slice(0, 10)
+        })
+      } else {
+        throw new Error(result.message || "Unable to load notifications.")
       }
-    } catch (error) {
-      console.error("Error fetching alerts:", error)
+    } catch (fetchError) {
+      const message = fetchError instanceof Error ? fetchError.message : "Unable to load notifications."
+      setError(message)
+      console.error("Error fetching alerts:", message)
     }
-  }, [location, coordinates?.lat, coordinates?.lon, alerts])
+  }, [location, coordinates?.lat, coordinates?.lon, enabled])
 
   useEffect(() => {
+    if (!enabled) return
+
     // Initial fetch
     fetchAlerts()
 
@@ -82,12 +105,13 @@ export function useRealtimeAlerts(location: string, coordinates?: { lat: number;
         clearInterval(intervalRef.current)
       }
     }
-  }, [fetchAlerts])
+  }, [enabled, fetchAlerts])
 
   return {
     alerts: alerts.filter((alert) => !alert.dismissed),
     allAlerts: alerts,
-    unreadCount,
+    unreadCount: alerts.filter((alert) => !alert.dismissed && !alert.read).length,
+    error,
     dismissAlert,
     markAllAsRead,
     clearDismissedAlerts,

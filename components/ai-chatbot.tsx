@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect } from 'react'
-import { Send, Bot, User, Loader2, Sparkles, RefreshCw } from 'lucide-react'
+import { Send, Bot, User, Loader2, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,13 +24,33 @@ interface AIChatbotProps {
 
 export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
     const [input, setInput] = useState('')
+    const [language, setLanguage] = useState('auto')
+    const [healthPreferences, setHealthPreferences] = useState('')
+    const [profileStatus, setProfileStatus] = useState('')
     const scrollRef = useRef<HTMLDivElement>(null)
-    const { messages, loading, error, sendMessage, getHealthSuggestions, getDetailedAnalysis } = useChatbot({
-        sessionId: `session-${Date.now()}`,
+    const { messages, loading, error, sendMessage } = useChatbot({
         aqi,
         location,
         pollutants,
+        language,
     })
+
+    useEffect(() => {
+        let cancelled = false
+        fetch('/api/auth/profile')
+            .then(async response => {
+                const result = await response.json()
+                if (!response.ok) throw new Error(result.message || 'Unable to load your preferences.')
+                if (!cancelled) {
+                    setLanguage(result.preferredLanguage || 'auto')
+                    setHealthPreferences(result.healthPreferences || '')
+                }
+            })
+            .catch(err => {
+                if (!cancelled) setProfileStatus(err instanceof Error ? err.message : 'Unable to load your preferences.')
+            })
+        return () => { cancelled = true }
+    }, [])
 
     // Auto-scroll to bottom when new messages arrive
     useEffect(() => {
@@ -58,10 +78,10 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
 
         switch (action) {
             case 'suggestions':
-                await getHealthSuggestions(location)
+                await sendMessage('Give me practical health suggestions based on my current air quality.')
                 break
             case 'analysis':
-                await getDetailedAnalysis(location)
+                await sendMessage('Explain my current air quality, health risks, and precautions.')
                 break
             case 'safety':
                 await sendMessage('Is it safe to go outside right now?')
@@ -72,10 +92,26 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
         }
     }
 
+    const saveProfile = async () => {
+        setProfileStatus('')
+        try {
+            const response = await fetch('/api/auth/profile', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ preferredLanguage: language, healthPreferences }),
+            })
+            const result = await response.json()
+            if (!response.ok) throw new Error(result.message || 'Unable to save your preferences.')
+            setProfileStatus('Preferences saved')
+        } catch (err) {
+            setProfileStatus(err instanceof Error ? err.message : 'Unable to save your preferences.')
+        }
+    }
+
     return (
-        <Card className="w-full h-[600px] flex flex-col">
-            <CardHeader className="border-b">
-                <div className="flex items-center justify-between">
+        <Card className="flex h-[min(600px,calc(100dvh-5rem))] w-full flex-col">
+            <CardHeader className="border-b p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                         <div className="p-2 bg-gradient-to-br from-purple-500 to-pink-500 rounded-lg">
                             <Sparkles className="h-5 w-5 text-white" />
@@ -86,10 +122,64 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                         </div>
                     </div>
                     {location && aqi && (
-                        <Badge variant={aqi > 150 ? 'destructive' : aqi > 100 ? 'warning' : 'default'}>
+                        <Badge variant={aqi > 150 ? 'destructive' : aqi > 100 ? 'secondary' : 'default'}>
                             {location}: AQI {aqi}
                         </Badge>
                     )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                    <label htmlFor="chat-language" className="text-xs text-muted-foreground">Reply language</label>
+                    <select
+                        id="chat-language"
+                        value={language}
+                        onChange={event => setLanguage(event.target.value)}
+                        className="h-8 rounded-md border bg-background px-2 text-xs"
+                    >
+                        <option value="auto">Auto-detect</option>
+                        <option value="en">English</option>
+                        <option value="hi">हिन्दी</option>
+                        <option value="te">తెలుగు</option>
+                        <option value="ta">தமிழ்</option>
+                        <option value="kn">ಕನ್ನಡ</option>
+                        <option value="ml">മലയാളം</option>
+                        <option value="mr">मराठी</option>
+                        <option value="bn">বাংলা</option>
+                        <option value="gu">ગુજરાતી</option>
+                        <option value="pa">ਪੰਜਾਬੀ</option>
+                        <option value="or">ଓଡ଼ିଆ</option>
+                        <option value="ur">اردو</option>
+                        <option value="as">অসমীয়া</option>
+                        <option value="brx">बड़ो</option>
+                        <option value="doi">डोगरी</option>
+                        <option value="kok">कोंकणी</option>
+                        <option value="ks">کٲشُر</option>
+                        <option value="mai">मैथिली</option>
+                        <option value="mni">মেইতেইলোন্</option>
+                        <option value="sa">संस्कृतम्</option>
+                        <option value="sat">ᱥᱟᱱᱛᱟᱲᱤ</option>
+                        <option value="sd">سنڌي</option>
+                    </select>
+                    <details className="group relative">
+                        <summary className="cursor-pointer text-xs text-primary">Personalize advice</summary>
+                        <div className="absolute z-20 mt-2 w-[min(20rem,80vw)] rounded-md border bg-background p-3 shadow-lg">
+                            <label htmlFor="health-preferences" className="mb-2 block text-xs text-muted-foreground">
+                                Optional health or accessibility preferences (avoid sharing sensitive details you do not want stored)
+                            </label>
+                            <textarea
+                                id="health-preferences"
+                                value={healthPreferences}
+                                onChange={event => setHealthPreferences(event.target.value.slice(0, 500))}
+                                maxLength={500}
+                                rows={3}
+                                className="w-full rounded-md border bg-background p-2 text-sm"
+                                placeholder="For example: I prefer low-cost indoor exercise ideas."
+                            />
+                            <div className="mt-2 flex items-center justify-between">
+                                <span role="status" className="text-xs text-muted-foreground">{profileStatus}</span>
+                                <Button type="button" size="sm" onClick={saveProfile}>Save preferences</Button>
+                            </div>
+                        </div>
+                    </details>
                 </div>
             </CardHeader>
 
@@ -100,7 +190,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                             <Bot className="h-16 w-16 text-muted-foreground mb-4" />
                             <h3 className="text-lg font-semibold mb-2">Welcome to AI Health Assistant</h3>
                             <p className="text-sm text-muted-foreground mb-6">
-                                Ask me anything about air quality and health recommendations
+                                            Ask me anything about air quality in your language
                             </p>
 
                             {location && (
@@ -191,10 +281,10 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                 </ScrollArea>
             </CardContent>
 
-            <CardFooter className="border-t p-4">
+            <CardFooter className="border-t p-3 sm:p-4">
                 <div className="flex gap-2 w-full">
                     <Input
-                        placeholder="Ask about air quality and health..."
+                        placeholder="Ask about air quality in any language..."
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         onKeyPress={handleKeyPress}

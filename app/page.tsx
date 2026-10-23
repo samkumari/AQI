@@ -15,6 +15,14 @@ import { PollutantPieChart } from "@/components/pollutant-pie-chart"
 import { HealthRiskGauge } from "@/components/health-risk-gauge"
 import { FloatingChatbot } from "@/components/floating-chatbot"
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import {
   AlertTriangle,
   Wind,
   Thermometer,
@@ -43,7 +51,10 @@ export default function AirQualityDashboard() {
     lon: 78.4867,
   })
   const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [authChecked, setAuthChecked] = useState(false)
+  const [authError, setAuthError] = useState<string | null>(null)
   const [user, setUser] = useState<{ name: string; email: string } | null>(null)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [showMapSelector, setShowMapSelector] = useState(false)
   const [geoStatus, setGeoStatus] = useState<"idle" | "loading" | "success" | "error">("idle")
   const [geoMessage, setGeoMessage] = useState<string | null>(null)
@@ -64,11 +75,46 @@ export default function AirQualityDashboard() {
   } = useAirQuality({
     location: selectedLocation,
     coordinates: selectedCoordinates,
+    enabled: isAuthenticated,
     autoRefresh: true,
     enableWebSocket: false, // Disabled WebSocket to prevent connection errors
   })
 
-  const { alerts, unreadCount, markAllAsRead } = useRealtimeAlerts(selectedLocation, selectedCoordinates)
+  const { alerts, unreadCount, markAllAsRead, error: notificationError } = useRealtimeAlerts(
+    selectedLocation,
+    selectedCoordinates,
+    isAuthenticated,
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    fetch("/api/auth/me")
+      .then(async (response) => {
+        const result = await response.json()
+        if (cancelled) return
+        if (response.status === 401) {
+          window.location.replace("/login")
+          return
+        }
+        if (!response.ok) {
+          setAuthError(result.message || "Unable to verify your sign-in.")
+          return
+        }
+        setUser(result.user)
+        setIsAuthenticated(true)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setAuthError(error instanceof Error ? error.message : "Unable to verify your sign-in.")
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecked(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // ----- AQI Alert Sound -----
   const currentAQI = currentData?.air_quality?.aqi ?? null
@@ -162,14 +208,11 @@ export default function AirQualityDashboard() {
     }
   }, [])
 
-  const handleLogin = () => {
-    window.location.href = "/login"
-  }
-
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" })
     setIsAuthenticated(false)
     setUser(null)
-    // In a real app, this would clear tokens/session
+    window.location.href = "/login"
   }
 
   const handleLocationChange = (location: string, coordinates?: { lat: number; lon: number }) => {
@@ -197,6 +240,33 @@ export default function AirQualityDashboard() {
 
   const formatMeasurement = (value: number | null | undefined, digits = 1) =>
     value === null || value === undefined ? "—" : value.toFixed(digits)
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6">
+        <div className="text-center">
+          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-b-2 border-primary" />
+          <p className="text-muted-foreground">Checking your sign-in...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (authError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6">
+        <Card className="w-full max-w-lg">
+          <CardHeader>
+            <CardTitle className="text-destructive">Sign-in service unavailable</CardTitle>
+            <CardDescription>{authError}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button className="w-full" onClick={() => window.location.assign("/login")}>Go to sign in</Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
 
   if (loading && !currentData) {
     return (
@@ -303,12 +373,55 @@ export default function AirQualityDashboard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-              {unreadCount > 0 && (
-                <Button variant="outline" size="sm" onClick={markAllAsRead} className="relative bg-transparent" aria-label={`${unreadCount} unread alerts`}>
-                  <Bell className="h-4 w-4" />
-                  <Badge className="absolute -top-2 -right-2 h-5 w-5 p-0 text-xs">{unreadCount}</Badge>
-                </Button>
-              )}
+              <Dialog
+                open={notificationsOpen}
+                onOpenChange={(open) => {
+                  setNotificationsOpen(open)
+                  if (open) markAllAsRead()
+                }}
+              >
+                <DialogTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="relative bg-transparent"
+                    aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
+                  >
+                    <Bell className="h-4 w-4" />
+                    {unreadCount > 0 && <Badge className="absolute -right-2 -top-2 h-5 w-5 p-0 text-xs">{unreadCount}</Badge>}
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="max-h-[80vh] overflow-y-auto">
+                  <DialogHeader>
+                    <DialogTitle>Notifications</DialogTitle>
+                    <DialogDescription>Air-quality and health alerts for {selectedLocation}.</DialogDescription>
+                  </DialogHeader>
+                  {alerts.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-muted-foreground">
+                      {notificationError || "No current alerts. We’ll show new alerts here when conditions change."}
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {alerts.map((alert) => (
+                        <div key={alert.id} className="rounded-lg border p-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="font-medium">{alert.title}</p>
+                              <p className="mt-1 text-sm text-muted-foreground">{alert.message}</p>
+                              <p className="mt-2 text-xs text-muted-foreground">
+                                {alert.location} · {new Date(alert.timestamp).toLocaleString()}
+                              </p>
+                            </div>
+                            <Badge variant={alert.severity === "high" ? "destructive" : "secondary"}>
+                              {alert.severity}
+                            </Badge>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </DialogContent>
+              </Dialog>
 
               {/* Alert sound toggle */}
               <Button
@@ -390,7 +503,7 @@ export default function AirQualityDashboard() {
                   </Button>
                 </div>
               ) : (
-                <Button variant="outline" size="sm" onClick={handleLogin} aria-label="Log in" className="bg-transparent">
+                <Button variant="outline" size="sm" onClick={() => window.location.assign("/login")} aria-label="Log in" className="bg-transparent">
                   <User className="h-4 w-4 mr-2" />
                   <span className="hidden sm:inline">Login</span>
                 </Button>

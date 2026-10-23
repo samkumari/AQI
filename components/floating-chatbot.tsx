@@ -48,8 +48,8 @@ export function FloatingChatbot({ location, aqi, pollutants }: FloatingChatbotPr
                     className={cn(
                         "fixed z-50 transition-all duration-300 ease-in-out",
                         isMinimized
-                            ? "bottom-6 right-6 w-80"
-                            : "bottom-6 right-6 w-[400px] md:w-[450px]"
+                            ? "bottom-2 right-2 w-[calc(100vw-1rem)] max-w-80 md:bottom-6 md:right-6"
+                            : "bottom-2 right-2 max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-[450px] md:bottom-6 md:right-6"
                     )}
                 >
                     {/* Minimized State */}
