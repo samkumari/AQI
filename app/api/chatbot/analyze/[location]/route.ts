@@ -25,7 +25,11 @@ export async function GET(request: NextRequest, { params }: { params: { location
           },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 512 },
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 512,
+              thinkingConfig: { thinkingBudget: 0 },
+            },
           }),
         })
 

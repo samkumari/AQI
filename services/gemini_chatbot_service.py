@@ -30,7 +30,11 @@ class GeminiChatbotService:
                     "parts": [{
                         "text": prompt
                     }]
-                }]
+                }],
+                "generationConfig": {
+                    "maxOutputTokens": 512,
+                    "thinkingConfig": {"thinkingBudget": 0}
+                }
             }
             
             headers = {

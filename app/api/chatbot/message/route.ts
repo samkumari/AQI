@@ -101,7 +101,11 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
           body: JSON.stringify({
             system_instruction: { parts: [{ text: contextPrompt }] },
             contents,
-            generationConfig: { temperature: 0.7, maxOutputTokens: 512 },
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 512,
+              thinkingConfig: { thinkingBudget: 0 },
+            },
           }),
         },
       )
