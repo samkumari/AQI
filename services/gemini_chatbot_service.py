@@ -19,15 +19,12 @@ class GeminiChatbotService:
         if not self.api_key:
             raise ValueError("GOOGLE_AI_API_KEY not found in environment variables")
         
-        # Use v1 API with gemini-2.5-flash model (verified available)
-        self.base_url = "https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent"
+        self.base_url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent"
         self.chat_sessions = {}  # Store chat sessions by session_id
     
     def _call_gemini_api(self, prompt: str) -> Optional[str]:
         """Call Gemini API with a prompt"""
         try:
-            url = f"{self.base_url}?key={self.api_key}"
-            
             payload = {
                 "contents": [{
                     "parts": [{
@@ -37,10 +34,11 @@ class GeminiChatbotService:
             }
             
             headers = {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                'x-goog-api-key': self.api_key
             }
             
-            response = requests.post(url, json=payload, headers=headers, timeout=60)
+            response = requests.post(self.base_url, json=payload, headers=headers, timeout=60)
             response.raise_for_status()
             
             data = response.json()

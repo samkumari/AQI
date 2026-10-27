@@ -5,9 +5,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 api_key = os.getenv('GOOGLE_AI_API_KEY')
-print(f"API Key loaded: {api_key[:20]}..." if api_key else "NOT FOUND")
+if not api_key:
+    raise RuntimeError("GOOGLE_AI_API_KEY not found in environment variables")
 
-url = f"https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key={api_key}"
+url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent"
 
 payload = {
     "contents": [{
@@ -18,7 +19,8 @@ payload = {
 }
 
 headers = {
-    'Content-Type': 'application/json'
+    'Content-Type': 'application/json',
+    'x-goog-api-key': api_key,
 }
 
 try:
@@ -30,12 +32,12 @@ try:
     if response.status_code == 200:
         data = response.json()
         if 'candidates' in data:
-            print(f"\n✅ SUCCESS! Gemini API is working!")
+            print("\nSUCCESS! Gemini API is working!")
             print(f"Response: {data['candidates'][0]['content']['parts'][0]['text']}")
         else:
-            print(f"\n❌ No candidates in response")
+            print("\nNo candidates in response")
     else:
-        print(f"\n❌ API Error: {response.status_code}")
+        print(f"\nAPI Error: {response.status_code}")
         
 except Exception as e:
-    print(f"\n❌ Exception: {e}")
+    print(f"\nException: {e}")

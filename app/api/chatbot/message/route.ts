@@ -61,6 +61,9 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
     if (user.healthPreferences) {
       contextPrompt += `\n\nThe user explicitly saved these health/accessibility preferences: ${user.healthPreferences}. Use them to personalize advice, but do not assume additional medical conditions.`
     }
+    if (user.savedLocations?.length) {
+      contextPrompt += `\n\nThe user's saved locations are: ${user.savedLocations.join(", ")}. Use the selected location for relevant general advice, but never claim to know live conditions unless current AQI data is included in this request.`
+    }
 
     if (location || aqi !== undefined || pollutants) {
       contextPrompt += `\n\nCurrent air quality context:`
@@ -88,10 +91,13 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
     const apiKey = process.env.GOOGLE_AI_API_KEY
     if (apiKey) {
       const geminiResponse = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
           body: JSON.stringify({
             system_instruction: { parts: [{ text: contextPrompt }] },
             contents,

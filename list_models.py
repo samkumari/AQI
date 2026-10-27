@@ -5,14 +5,15 @@ from dotenv import load_dotenv
 load_dotenv()
 
 api_key = os.getenv('GOOGLE_AI_API_KEY')
-print(f"API Key: {api_key[:20]}...")
+if not api_key:
+    raise RuntimeError("GOOGLE_AI_API_KEY not found in environment variables")
 
 # Try to list available models
-url = f"https://generativelanguage.googleapis.com/v1/models?key={api_key}"
+url = "https://generativelanguage.googleapis.com/v1beta/models"
 
 try:
     print("\nListing available models...")
-    response = requests.get(url, timeout=30)
+    response = requests.get(url, headers={'x-goog-api-key': api_key}, timeout=30)
     print(f"Status Code: {response.status_code}")
     
     if response.status_code == 200:

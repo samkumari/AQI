@@ -22,6 +22,7 @@ export interface UserRecord {
   verificationAttempts?: number
   preferredLanguage?: string
   healthPreferences?: string
+  savedLocations?: string[]
   createdAt: Date
 }
 

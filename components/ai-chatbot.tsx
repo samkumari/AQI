@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect } from 'react'
-import { Send, Bot, User, Loader2, Sparkles } from 'lucide-react'
+import { Send, Bot, User, Loader2, MapPin, Plus, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -26,14 +26,24 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
     const [input, setInput] = useState('')
     const [language, setLanguage] = useState('auto')
     const [healthPreferences, setHealthPreferences] = useState('')
+    const [savedLocations, setSavedLocations] = useState<string[]>([])
+    const [newLocation, setNewLocation] = useState('')
+    const [chatLocation, setChatLocation] = useState(location || '')
     const [profileStatus, setProfileStatus] = useState('')
     const scrollRef = useRef<HTMLDivElement>(null)
+    const activeLocation = chatLocation || location
+    const activeAqi = activeLocation === location ? aqi : undefined
+    const activePollutants = activeLocation === location ? pollutants : undefined
     const { messages, loading, error, sendMessage } = useChatbot({
-        aqi,
-        location,
-        pollutants,
+        aqi: activeAqi,
+        location: activeLocation,
+        pollutants: activePollutants,
         language,
     })
+
+    useEffect(() => {
+        if (location) setChatLocation(location)
+    }, [location])
 
     useEffect(() => {
         let cancelled = false
@@ -44,6 +54,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                 if (!cancelled) {
                     setLanguage(result.preferredLanguage || 'auto')
                     setHealthPreferences(result.healthPreferences || '')
+                    setSavedLocations(Array.isArray(result.savedLocations) ? result.savedLocations : [])
                 }
             })
             .catch(err => {
@@ -74,7 +85,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
     }
 
     const handleQuickAction = async (action: string) => {
-        if (!location) return
+        if (!activeLocation) return
 
         switch (action) {
             case 'suggestions':
@@ -98,7 +109,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
             const response = await fetch('/api/auth/profile', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ preferredLanguage: language, healthPreferences }),
+                body: JSON.stringify({ preferredLanguage: language, healthPreferences, savedLocations }),
             })
             const result = await response.json()
             if (!response.ok) throw new Error(result.message || 'Unable to save your preferences.')
@@ -108,9 +119,30 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
         }
     }
 
+    const addSavedLocation = () => {
+        const value = newLocation.trim()
+        if (!value) return
+        if (savedLocations.some(saved => saved.toLocaleLowerCase() === value.toLocaleLowerCase())) {
+            setProfileStatus('That location is already saved.')
+            return
+        }
+        if (savedLocations.length >= 12) {
+            setProfileStatus('You can save up to 12 locations.')
+            return
+        }
+        setSavedLocations(current => [...current, value])
+        setNewLocation('')
+        setProfileStatus('')
+    }
+
+    const removeSavedLocation = (value: string) => {
+        setSavedLocations(current => current.filter(saved => saved !== value))
+        if (chatLocation === value) setChatLocation(location || '')
+    }
+
     return (
-        <Card className="flex h-[min(600px,calc(100dvh-5rem))] w-full flex-col">
-            <CardHeader className="border-b p-3 sm:p-4">
+        <Card className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-none border-0">
+            <CardHeader className="shrink-0 border-b p-3 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                         <div className="p-2 bg-gradient-to-br from-purple-500 to-pink-500 rounded-lg">
@@ -121,9 +153,9 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                             <CardDescription>Powered by Gemini AI</CardDescription>
                         </div>
                     </div>
-                    {location && aqi && (
-                        <Badge variant={aqi > 150 ? 'destructive' : aqi > 100 ? 'secondary' : 'default'}>
-                            {location}: AQI {aqi}
+                    {activeLocation && (
+                        <Badge variant={activeAqi !== undefined && activeAqi > 150 ? 'destructive' : activeAqi !== undefined && activeAqi > 100 ? 'secondary' : 'default'}>
+                            {activeLocation}{activeAqi !== undefined ? `: AQI ${activeAqi}` : ''}
                         </Badge>
                     )}
                 </div>
@@ -160,8 +192,8 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                         <option value="sd">سنڌي</option>
                     </select>
                     <details className="group relative">
-                        <summary className="cursor-pointer text-xs text-primary">Personalize advice</summary>
-                        <div className="absolute z-20 mt-2 w-[min(20rem,80vw)] rounded-md border bg-background p-3 shadow-lg">
+                        <summary className="cursor-pointer text-xs text-primary">Personalize advice & locations</summary>
+                        <div className="absolute left-0 z-20 mt-2 max-h-[min(70vh,32rem)] w-[min(24rem,90vw)] overflow-y-auto rounded-md border bg-background p-3 shadow-lg">
                             <label htmlFor="health-preferences" className="mb-2 block text-xs text-muted-foreground">
                                 Optional health or accessibility preferences (avoid sharing sensitive details you do not want stored)
                             </label>
@@ -174,16 +206,68 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                                 className="w-full rounded-md border bg-background p-2 text-sm"
                                 placeholder="For example: I prefer low-cost indoor exercise ideas."
                             />
+                            <label htmlFor="saved-location" className="mb-2 mt-3 block text-xs text-muted-foreground">
+                                Saved places for personalized travel and local air-quality advice (up to 12)
+                            </label>
+                            <div className="flex gap-2">
+                                <Input
+                                    id="saved-location"
+                                    value={newLocation}
+                                    maxLength={100}
+                                    onChange={event => setNewLocation(event.target.value)}
+                                    onKeyDown={event => {
+                                        if (event.key === 'Enter') {
+                                            event.preventDefault()
+                                            addSavedLocation()
+                                        }
+                                    }}
+                                    placeholder="Add a city or location"
+                                    aria-label="Add a saved location"
+                                />
+                                <Button type="button" size="icon" onClick={addSavedLocation} disabled={!newLocation.trim()} aria-label="Add location">
+                                    <Plus className="h-4 w-4" />
+                                </Button>
+                            </div>
+                            {(location || savedLocations.length > 0) && (
+                                <div className="mt-2 space-y-1">
+                                    {Array.from(new Set([location, ...savedLocations].filter((value): value is string => Boolean(value)))).map(saved => (
+                                        <div key={saved} className="flex items-center gap-2">
+                                            <Button
+                                                type="button"
+                                                variant={activeLocation === saved ? 'secondary' : 'ghost'}
+                                                size="sm"
+                                                className="h-8 min-w-0 flex-1 justify-start"
+                                                onClick={() => setChatLocation(saved)}
+                                            >
+                                                <MapPin className="mr-2 h-3.5 w-3.5 shrink-0" />
+                                                <span className="truncate">{saved}{saved === location ? ' (current)' : ''}</span>
+                                            </Button>
+                                            {savedLocations.includes(saved) && (
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="h-8 w-8 shrink-0"
+                                                    onClick={() => removeSavedLocation(saved)}
+                                                    aria-label={`Remove ${saved}`}
+                                                >
+                                                    <X className="h-4 w-4" />
+                                                </Button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                             <div className="mt-2 flex items-center justify-between">
                                 <span role="status" className="text-xs text-muted-foreground">{profileStatus}</span>
-                                <Button type="button" size="sm" onClick={saveProfile}>Save preferences</Button>
+                                <Button type="button" size="sm" onClick={saveProfile}>Save profile</Button>
                             </div>
                         </div>
                     </details>
                 </div>
             </CardHeader>
 
-            <CardContent className="flex-1 p-0 overflow-hidden">
+            <CardContent className="min-h-0 flex-1 p-0 overflow-hidden">
                 <ScrollArea className="h-full p-4" ref={scrollRef}>
                     {messages.length === 0 && (
                         <div className="flex flex-col items-center justify-center h-full text-center p-8">
@@ -193,7 +277,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                                             Ask me anything about air quality in your language
                             </p>
 
-                            {location && (
+                            {activeLocation && (
                                 <div className="grid grid-cols-2 gap-2 w-full max-w-md">
                                     <Button
                                         variant="outline"

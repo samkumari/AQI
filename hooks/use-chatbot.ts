@@ -73,13 +73,12 @@ export function useChatbot(options: ChatbotOptions = {}) {
                 }),
             });
 
+            const result = await response.json();
             if (!response.ok) {
-                throw new Error(`Failed to send message: ${response.statusText}`);
+                throw new Error(typeof result.message === 'string' ? result.message : `Failed to send message (${response.status}).`);
             }
 
-            const result = await response.json();
-
-            if (result.status === 'success' && result.data && result.data.response) {
+            if (result.status === 'success' && typeof result.data?.response === 'string' && result.data.response.trim()) {
                 const assistantMessage: Message = {
                     role: 'assistant',
                     content: result.data.response,

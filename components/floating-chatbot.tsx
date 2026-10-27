@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from 'react'
-import { MessageCircle, X, Minimize2 } from 'lucide-react'
+import { Maximize2, MessageCircle, Minimize2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AIChatbot } from '@/components/ai-chatbot'
 import { cn } from '@/lib/utils'
@@ -22,6 +22,7 @@ interface FloatingChatbotProps {
 export function FloatingChatbot({ location, aqi, pollutants }: FloatingChatbotProps) {
     const [isOpen, setIsOpen] = useState(false)
     const [isMinimized, setIsMinimized] = useState(false)
+    const [isFullscreen, setIsFullscreen] = useState(false)
 
     return (
         <>
@@ -82,27 +83,61 @@ export function FloatingChatbot({ location, aqi, pollutants }: FloatingChatbotPr
                         </div>
                     ) : (
                         /* Expanded Chat Panel */
-                        <div className="bg-background rounded-lg shadow-2xl border overflow-hidden">
+                        <div
+                            className={cn(
+                                "fixed z-50 flex flex-col bg-background shadow-2xl border overflow-hidden",
+                                isFullscreen
+                                    ? "inset-0 rounded-none"
+                                    : "bottom-2 right-2 rounded-lg"
+                            )}
+                            style={isFullscreen ? undefined : {
+                                width: 'min(450px, calc(100vw - 1rem))',
+                                height: 'min(600px, calc(100dvh - 1rem))',
+                                minWidth: 'min(320px, calc(100vw - 1rem))',
+                                minHeight: '360px',
+                                maxWidth: 'calc(100vw - 1rem)',
+                                maxHeight: 'calc(100dvh - 1rem)',
+                                resize: 'both',
+                            }}
+                        >
                             {/* Header */}
-                            <div className="bg-gradient-to-br from-purple-500 to-pink-500 p-3 flex items-center justify-between">
+                            <div className="shrink-0 bg-gradient-to-br from-purple-500 to-pink-500 p-3 flex items-center justify-between">
                                 <div className="flex items-center gap-2 text-white">
                                     <MessageCircle className="h-5 w-5" />
                                     <span className="font-semibold">AI Health Assistant</span>
                                 </div>
                                 <div className="flex gap-1">
                                     <Button
-                                        onClick={() => setIsMinimized(true)}
+                                        onClick={() => setIsFullscreen(value => !value)}
                                         size="icon"
                                         variant="ghost"
                                         className="h-8 w-8 text-white hover:bg-white/20"
+                                        aria-label={isFullscreen ? "Exit full screen" : "Make chatbot full screen"}
+                                        title={isFullscreen ? "Exit full screen" : "Full screen"}
+                                    >
+                                        {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                                    </Button>
+                                    <Button
+                                        onClick={() => {
+                                            setIsFullscreen(false)
+                                            setIsMinimized(true)
+                                        }}
+                                        size="icon"
+                                        variant="ghost"
+                                        className="h-8 w-8 text-white hover:bg-white/20"
+                                        aria-label="Minimize chatbot"
                                     >
                                         <Minimize2 className="h-4 w-4" />
                                     </Button>
                                     <Button
-                                        onClick={() => setIsOpen(false)}
+                                        onClick={() => {
+                                            setIsFullscreen(false)
+                                            setIsOpen(false)
+                                        }}
                                         size="icon"
                                         variant="ghost"
                                         className="h-8 w-8 text-white hover:bg-white/20"
+                                        aria-label="Close chatbot"
                                     >
                                         <X className="h-4 w-4" />
                                     </Button>
@@ -110,7 +145,7 @@ export function FloatingChatbot({ location, aqi, pollutants }: FloatingChatbotPr
                             </div>
 
                             {/* Chat Content */}
-                            <div className="h-[600px]">
+                            <div className="min-h-0 flex-1">
                                 <AIChatbot
                                     location={location}
                                     aqi={aqi}
