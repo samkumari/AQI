@@ -26,7 +26,7 @@ describe("Gemini client", () => {
     expect(options.headers["x-goog-api-key"]).toBe("test-key")
   })
 
-  it("honors a configured model and handles unavailable Gemini responses", async () => {
+  it("honors a configured model and tries the fallback model after an outage", async () => {
     vi.stubEnv("GOOGLE_AI_API_KEY", "test-key")
     vi.stubEnv("GOOGLE_AI_MODEL", "gemini-test-model")
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 503 }))
@@ -36,7 +36,25 @@ describe("Gemini client", () => {
       contents: [{ role: "user", parts: [{ text: "Explain AQI" }] }],
       maxOutputTokens: 100,
     })).resolves.toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock.mock.calls[0][0]).toContain("/models/gemini-test-model:generateContent")
+    expect(fetchMock.mock.calls[1][0]).toContain("/models/gemini-3.5-flash-lite:generateContent")
+  })
+
+  it("uses the fallback model when the primary model is unavailable", async () => {
+    vi.stubEnv("GOOGLE_AI_API_KEY", "test-key")
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({
+        candidates: [{ content: { parts: [{ text: "Fallback response" }] } }],
+      }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    await expect(generateGeminiText({
+      contents: [{ role: "user", parts: [{ text: "Explain AQI" }] }],
+      maxOutputTokens: 100,
+    })).resolves.toBe("Fallback response")
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it("does not make a provider request when the API key is missing", async () => {
