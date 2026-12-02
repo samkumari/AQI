@@ -1,6 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server"
-
-const GOOGLE_AI_API_KEY = process.env.GOOGLE_AI_API_KEY || ""
+import { generateGeminiText } from "../../../../../lib/server/gemini"
 
 export async function GET(request: NextRequest, { params }: { params: { location: string } }) {
   try {
@@ -13,40 +12,15 @@ export async function GET(request: NextRequest, { params }: { params: { location
       aqi ? ` with current AQI of ${aqi}` : ""
     }. Include: what the AQI level means, which groups are at risk, recommended precautions, and best times for outdoor activities. Max 200 words.`
 
-    // Try Gemini API
-    if (GOOGLE_AI_API_KEY) {
-      try {
-        const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent"
-        const geminiResponse = await fetch(geminiUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": GOOGLE_AI_API_KEY,
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 512,
-              thinkingConfig: { thinkingBudget: 0 },
-            },
-          }),
-        })
-
-        if (geminiResponse.ok) {
-          const geminiData = await geminiResponse.json()
-          const analysis = geminiData.candidates?.[0]?.content?.parts?.[0]?.text
-          if (analysis) {
-            return NextResponse.json({
-              status: "success",
-              data: { analysis, timestamp: new Date().toISOString() },
-            })
-          }
-        }
-        console.log(`Gemini analyze API returned ${geminiResponse.status}, using fallback`)
-      } catch (err) {
-        console.log("Gemini analyze failed:", err)
-      }
+    const aiAnalysis = await generateGeminiText({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      maxOutputTokens: 512,
+    })
+    if (aiAnalysis) {
+      return NextResponse.json({
+        status: "success",
+        data: { analysis: aiAnalysis, timestamp: new Date().toISOString() },
+      })
     }
 
     // Smart fallback analysis

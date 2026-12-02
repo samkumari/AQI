@@ -25,6 +25,6 @@ export async function GET(request: NextRequest) {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to load chat history."
-    return NextResponse.json({ message }, { status: message.includes("not configured") ? 503 : 500 })
+    return NextResponse.json({ message }, { status: message.includes("not configured") || message.includes("MongoDB") ? 503 : 500 })
   }
 }

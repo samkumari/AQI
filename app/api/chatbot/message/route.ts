@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { ObjectId } from "mongodb"
 import { getAuthenticatedUser } from "@/lib/server/auth"
 import { getChatCollection, getDatabase } from "@/lib/server/database"
+import { generateGeminiText, type GeminiContent } from "../../../../lib/server/gemini"
 
 export const runtime = "nodejs"
 
@@ -108,8 +109,8 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
       }
     }
 
-    const contents = [
-      ...history.reverse().map((entry) => ({
+    const contents: GeminiContent[] = [
+      ...history.reverse().map((entry): GeminiContent => ({
         role: entry.role === "assistant" ? "model" : "user",
         parts: [{ text: String(entry.content) }],
       })),
@@ -118,52 +119,17 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
 
     let responseText: string
     let fallbackNotice = ""
-    const apiKey = process.env.GOOGLE_AI_API_KEY
-    if (apiKey) {
-      try {
-        const geminiResponse = await fetch(
-          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": apiKey,
-            },
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: contextPrompt }] },
-              contents,
-              generationConfig: {
-                temperature: 0.7,
-                maxOutputTokens: 512,
-                thinkingConfig: { thinkingBudget: 0 },
-              },
-            }),
-            signal: AbortSignal.timeout(15_000),
-          },
-        )
-
-        if (!geminiResponse.ok) {
-          console.error("Gemini chat API returned", geminiResponse.status)
-          fallbackNotice = "The AI service is temporarily unavailable. Here is general guidance based on the dashboard data:\n\n"
-          responseText = generateFallbackResponse(message, aqi, location)
-        } else {
-          const geminiData = await geminiResponse.json()
-          responseText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || ""
-          if (!responseText) {
-            fallbackNotice = "The AI service returned no answer. Here is general guidance based on the dashboard data:\n\n"
-            responseText = generateFallbackResponse(message, aqi, location)
-          }
-        }
-      } catch (error) {
-        console.error("Gemini chat request failed:", error)
-        fallbackNotice = "The AI service is temporarily unavailable. Here is general guidance based on the dashboard data:\n\n"
-        responseText = generateFallbackResponse(message, aqi, location)
-      }
-    } else {
-      fallbackNotice = "AI responses are not configured. Here is general guidance based on the dashboard data:\n\n"
-      responseText = generateFallbackResponse(message, aqi, location)
+    responseText = await generateGeminiText({
+      systemInstruction: contextPrompt,
+      contents,
+      maxOutputTokens: 512,
+    }) || ""
+    if (!responseText) {
+      fallbackNotice = process.env.GOOGLE_AI_API_KEY
+        ? "The AI service is temporarily unavailable. Here is general guidance based on the dashboard data:\n\n"
+        : "AI responses are not configured. Here is general guidance based on the dashboard data:\n\n"
+      responseText = `${fallbackNotice}${generateFallbackResponse(message, aqi, location)}`
     }
-    responseText = `${fallbackNotice}${responseText}`
 
     const timestamp = new Date()
     if (userId && chatMessages) {
@@ -200,7 +166,7 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
         status: "error",
         message,
       },
-      { status: message.includes("not configured") ? 503 : 500 },
+      { status: message.includes("not configured") || message.includes("MongoDB") ? 503 : 500 },
     )
   }
 }

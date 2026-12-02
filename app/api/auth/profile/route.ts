@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to load preferences."
-    return NextResponse.json({ message }, { status: message.includes("not configured") ? 503 : 500 })
+    return NextResponse.json({ message }, { status: message.includes("not configured") || message.includes("MongoDB") ? 503 : 500 })
   }
 }
 
@@ -60,6 +60,6 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ success: true })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to save preferences."
-    return NextResponse.json({ message }, { status: message.includes("not configured") ? 503 : 500 })
+    return NextResponse.json({ message }, { status: message.includes("not configured") || message.includes("MongoDB") ? 503 : 500 })
   }
 }

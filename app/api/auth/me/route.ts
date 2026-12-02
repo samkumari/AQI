@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to check the session."
-    const status = message.includes("not configured") || message.includes("AUTH_SESSION_SECRET") ? 503 : 500
+    const status = message.includes("not configured") || message.includes("AUTH_SESSION_SECRET") || message.includes("MongoDB") ? 503 : 500
     return NextResponse.json({ message }, { status })
   }
 }
