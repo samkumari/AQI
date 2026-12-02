@@ -5,6 +5,10 @@ import { getChatCollection, getDatabase } from "@/lib/server/database"
 
 export const runtime = "nodejs"
 
+const guestRequestLimit = 12
+const guestRequestWindowMs = 60_000
+const guestRequests = new Map<string, { count: number; resetAt: number }>()
+
 const supportedLanguages: Record<string, string> = {
   auto: "the language used by the user in their message",
   en: "English",
@@ -34,34 +38,59 @@ const supportedLanguages: Record<string, string> = {
 export async function POST(request: NextRequest) {
   try {
     const user = await getAuthenticatedUser(request)
-    if (!user) return NextResponse.json({ status: "error", message: "Sign in to use the assistant." }, { status: 401 })
-
     const body = await request.json()
     const { message, aqi, location, pollutants } = body
     const language = typeof body.language === "string" && body.language in supportedLanguages
       ? body.language
-      : user.preferredLanguage || "auto"
+      : user?.preferredLanguage || "auto"
 
     if (typeof message !== "string" || !message.trim() || message.length > 4000) {
       return NextResponse.json({ status: "error", message: "Enter a message of up to 4,000 characters." }, { status: 400 })
     }
 
-    const database = await getDatabase()
-    const chatMessages = await getChatCollection()
-    const userId = new ObjectId(user._id)
-    const history = await chatMessages
-      .find({ userId }, { projection: { role: 1, content: 1 } })
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .toArray()
+    let history: Array<{ role: string; content: unknown }> = []
+    let chatMessages: Awaited<ReturnType<typeof getChatCollection>> | undefined
+    let userId: ObjectId | undefined
+    if (user) {
+      userId = new ObjectId(user._id)
+      chatMessages = await getChatCollection()
+      history = await chatMessages
+        .find({ userId }, { projection: { role: 1, content: 1 } })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .toArray()
+    } else {
+      const clientIp = request.ip
+        || request.headers.get("x-real-ip")
+        || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+        || "unknown"
+      const now = Date.now()
+      const guestRequest = guestRequests.get(clientIp)
+      if (guestRequest && guestRequest.resetAt > now && guestRequest.count >= guestRequestLimit) {
+        return NextResponse.json(
+          { status: "error", message: "Too many messages. Please wait a minute and try again." },
+          { status: 429, headers: { "Retry-After": String(Math.ceil((guestRequest.resetAt - now) / 1000)) } },
+        )
+      }
+      if (!guestRequest || guestRequest.resetAt <= now) {
+        guestRequests.set(clientIp, { count: 1, resetAt: now + guestRequestWindowMs })
+      } else {
+        guestRequest.count += 1
+      }
+      if (guestRequests.size > 500) {
+        for (const [ip, entry] of guestRequests) {
+          if (entry.resetAt <= now) guestRequests.delete(ip)
+        }
+      }
+    }
 
     let contextPrompt = `You are a friendly AI assistant specializing in air quality and its health impacts.
 Reply in ${supportedLanguages[language]}. If set to automatic, identify the language from the user's latest message and reply in that same language. Support English and Indian languages including Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, Odia, Urdu, Assamese, Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Sanskrit, Santali, and Sindhi. If the user switches language, switch with them.
 Be concise, practical, and culturally relevant to India. Do not diagnose or replace a clinician. Format responses clearly.`
-    if (user.healthPreferences) {
+    if (user?.healthPreferences) {
       contextPrompt += `\n\nThe user explicitly saved these health/accessibility preferences: ${user.healthPreferences}. Use them to personalize advice, but do not assume additional medical conditions.`
     }
-    if (user.savedLocations?.length) {
+    if (user?.savedLocations?.length) {
       contextPrompt += `\n\nThe user's saved locations are: ${user.savedLocations.join(", ")}. Use the selected location for relevant general advice, but never claim to know live conditions unless current AQI data is included in this request.`
     }
 
@@ -127,19 +156,22 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
     }
 
     const timestamp = new Date()
-    await database.collection("chat_messages").insertMany([
-      { userId, role: "user", content: message.trim(), location: typeof location === "string" ? location.slice(0, 120) : null, aqi: typeof aqi === "number" ? aqi : null, createdAt: timestamp },
-      { userId, role: "assistant", content: responseText, location: typeof location === "string" ? location.slice(0, 120) : null, aqi: typeof aqi === "number" ? aqi : null, createdAt: new Date(timestamp.getTime() + 1) },
-    ])
-    const messageCount = await chatMessages.countDocuments({ userId })
-    if (messageCount > 500) {
-      const oldMessages = await chatMessages
-        .find({ userId }, { projection: { _id: 1 } })
-        .sort({ createdAt: -1 })
-        .skip(500)
-        .toArray()
-      if (oldMessages.length > 0) {
-        await chatMessages.deleteMany({ _id: { $in: oldMessages.map((entry) => entry._id) } })
+    if (userId && chatMessages) {
+      const database = await getDatabase()
+      await database.collection("chat_messages").insertMany([
+        { userId, role: "user", content: message.trim(), location: typeof location === "string" ? location.slice(0, 120) : null, aqi: typeof aqi === "number" ? aqi : null, createdAt: timestamp },
+        { userId, role: "assistant", content: responseText, location: typeof location === "string" ? location.slice(0, 120) : null, aqi: typeof aqi === "number" ? aqi : null, createdAt: new Date(timestamp.getTime() + 1) },
+      ])
+      const messageCount = await chatMessages.countDocuments({ userId })
+      if (messageCount > 500) {
+        const oldMessages = await chatMessages
+          .find({ userId }, { projection: { _id: 1 } })
+          .sort({ createdAt: -1 })
+          .skip(500)
+          .toArray()
+        if (oldMessages.length > 0) {
+          await chatMessages.deleteMany({ _id: { $in: oldMessages.map((entry) => entry._id) } })
+        }
       }
     }
 

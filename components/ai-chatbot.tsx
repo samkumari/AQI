@@ -27,6 +27,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
     const [language, setLanguage] = useState('auto')
     const [healthPreferences, setHealthPreferences] = useState('')
     const [savedLocations, setSavedLocations] = useState<string[]>([])
+    const [isAuthenticated, setIsAuthenticated] = useState(false)
     const [newLocation, setNewLocation] = useState('')
     const [chatLocation, setChatLocation] = useState(location || '')
     const [profileStatus, setProfileStatus] = useState('')
@@ -52,13 +53,20 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                 const result = await response.json()
                 if (!response.ok) throw new Error(result.message || 'Unable to load your preferences.')
                 if (!cancelled) {
+                    setIsAuthenticated(true)
                     setLanguage(result.preferredLanguage || 'auto')
                     setHealthPreferences(result.healthPreferences || '')
                     setSavedLocations(Array.isArray(result.savedLocations) ? result.savedLocations : [])
                 }
             })
             .catch(err => {
-                if (!cancelled) setProfileStatus(err instanceof Error ? err.message : 'Unable to load your preferences.')
+                if (!cancelled) {
+                    if (err instanceof Error && err.message.toLowerCase().includes('authentication required')) {
+                        setProfileStatus('Guest mode: chat is available, but preferences are not saved.')
+                    } else {
+                        setProfileStatus(err instanceof Error ? err.message : 'Unable to load your preferences.')
+                    }
+                }
             })
         return () => { cancelled = true }
     }, [])
@@ -194,6 +202,11 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                     <details className="group relative">
                         <summary className="cursor-pointer text-xs text-primary">Personalize advice & locations</summary>
                         <div className="absolute left-0 z-20 mt-2 max-h-[min(70vh,32rem)] w-[min(24rem,90vw)] overflow-y-auto rounded-md border bg-background p-3 shadow-lg">
+                            {!isAuthenticated && (
+                                <p className="mb-3 text-xs text-muted-foreground">
+                                    Changes apply while this page is open. Sign in to save preferences and chat history.
+                                </p>
+                            )}
                             <label htmlFor="health-preferences" className="mb-2 block text-xs text-muted-foreground">
                                 Optional health or accessibility preferences (avoid sharing sensitive details you do not want stored)
                             </label>
@@ -260,7 +273,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                             )}
                             <div className="mt-2 flex items-center justify-between">
                                 <span role="status" className="text-xs text-muted-foreground">{profileStatus}</span>
-                                <Button type="button" size="sm" onClick={saveProfile}>Save profile</Button>
+                                {isAuthenticated && <Button type="button" size="sm" onClick={saveProfile}>Save profile</Button>}
                             </div>
                         </div>
                     </details>

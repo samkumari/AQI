@@ -8,7 +8,7 @@ export const runtime = "nodejs"
 export async function GET(request: NextRequest) {
   try {
     const user = await getAuthenticatedUser(request)
-    if (!user) return NextResponse.json({ message: "Authentication required." }, { status: 401 })
+    if (!user) return NextResponse.json({ messages: [] })
 
     const messages = await (await getChatCollection())
       .find({ userId: new ObjectId(user._id) }, { projection: { role: 1, content: 1, createdAt: 1 } })
