@@ -28,6 +28,7 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
     const [healthPreferences, setHealthPreferences] = useState('')
     const [savedLocations, setSavedLocations] = useState<string[]>([])
     const [isAuthenticated, setIsAuthenticated] = useState(false)
+    const [isDemo, setIsDemo] = useState(false)
     const [newLocation, setNewLocation] = useState('')
     const [chatLocation, setChatLocation] = useState(location || '')
     const [profileStatus, setProfileStatus] = useState('')
@@ -54,9 +55,15 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                 if (!response.ok) throw new Error(result.message || 'Unable to load your preferences.')
                 if (!cancelled) {
                     setIsAuthenticated(true)
+                    setIsDemo(result.isDemo === true)
                     setLanguage(result.preferredLanguage || 'auto')
-                    setHealthPreferences(result.healthPreferences || '')
-                    setSavedLocations(Array.isArray(result.savedLocations) ? result.savedLocations : [])
+                    const demoProfile = result.isDemo
+                        ? JSON.parse(localStorage.getItem('aqi-demo-profile') || '{}')
+                        : {}
+                    setHealthPreferences(demoProfile.healthPreferences ?? result.healthPreferences ?? '')
+                    setSavedLocations(Array.isArray(demoProfile.savedLocations)
+                        ? demoProfile.savedLocations
+                        : Array.isArray(result.savedLocations) ? result.savedLocations : [])
                 }
             })
             .catch(err => {
@@ -114,6 +121,15 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
     const saveProfile = async () => {
         setProfileStatus('')
         try {
+            if (isDemo) {
+                localStorage.setItem('aqi-demo-profile', JSON.stringify({
+                    preferredLanguage: language,
+                    healthPreferences,
+                    savedLocations,
+                }))
+                setProfileStatus('Demo preferences saved in this browser only.')
+                return
+            }
             const response = await fetch('/api/auth/profile', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
@@ -275,7 +291,12 @@ export function AIChatbot({ location, aqi, pollutants }: AIChatbotProps) {
                                 <span role="status" className="text-xs text-muted-foreground">{profileStatus}</span>
                                 {isAuthenticated && <Button type="button" size="sm" onClick={saveProfile}>Save profile</Button>}
                             </div>
-                        </div>
+                                            {isDemo && (
+                                                <p className="mt-2 text-xs text-muted-foreground">
+                                                    Demo profile and chat history are stored only in this browser and are not saved to an account.
+                                                </p>
+                                            )}
+                                        </div>
                     </details>
                 </div>
             </CardHeader>

@@ -1,12 +1,14 @@
-import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto"
 import { promisify } from "node:util"
 import type { NextRequest, NextResponse } from "next/server"
 import { ObjectId, type Collection } from "mongodb"
-import { getDatabase } from "@/lib/server/database"
+import { getDatabase } from "./database"
 
 const scrypt = promisify(scryptCallback)
 const SESSION_COOKIE = "aqi_session"
 const SESSION_SECONDS = 60 * 60 * 24 * 7
+export const DEMO_ACCOUNT_EMAIL = "demo@gmail.com"
+export const DEMO_ACCOUNT_ID = new ObjectId("000000000000000000000001")
 
 export interface UserRecord {
   _id: ObjectId
@@ -24,6 +26,7 @@ export interface UserRecord {
   healthPreferences?: string
   savedLocations?: string[]
   createdAt: Date
+  isDemo?: boolean
 }
 
 function sessionSecret() {
@@ -44,6 +47,18 @@ export async function verifyPassword(password: string, salt: string, expectedHas
   const hash = (await scrypt(password, salt, 64)) as Buffer
   const expected = Buffer.from(expectedHash, "hex")
   return expected.length === hash.length && timingSafeEqual(expected, hash)
+}
+
+export function isDemoModeEnabled() {
+  return process.env.DEMO_MODE === "true" && (process.env.DEMO_ACCOUNT_PASSWORD?.length || 0) >= 16
+}
+
+export function verifyDemoPassword(password: string) {
+  const expectedPassword = process.env.DEMO_ACCOUNT_PASSWORD
+  if (!expectedPassword) return false
+  const actual = createHash("sha256").update(password).digest()
+  const expected = createHash("sha256").update(expectedPassword).digest()
+  return timingSafeEqual(actual, expected)
 }
 
 export function hashVerificationCode(code: string) {
@@ -94,6 +109,25 @@ export async function getAuthenticatedUser(request: NextRequest) {
   const expected = Buffer.from(createSignature(payload))
   const actual = Buffer.from(signature)
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null
+
+  if (new ObjectId(id).equals(DEMO_ACCOUNT_ID)) {
+    if (!isDemoModeEnabled()) return null
+    return {
+      _id: DEMO_ACCOUNT_ID,
+      email: DEMO_ACCOUNT_EMAIL,
+      firstName: "Demo",
+      lastName: "User",
+      organization: "AQI Monitor Demo",
+      passwordHash: "",
+      passwordSalt: "",
+      emailVerifiedAt: new Date(0),
+      preferredLanguage: "auto",
+      healthPreferences: "",
+      savedLocations: [],
+      createdAt: new Date(0),
+      isDemo: true,
+    }
+  }
 
   const users = (await getDatabase()).collection<UserRecord>("users")
   return users.findOne({ _id: new ObjectId(id), emailVerifiedAt: { $exists: true } })

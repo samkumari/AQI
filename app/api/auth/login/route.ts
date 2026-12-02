@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server"
-import { issueSession, userCollection, verifyPassword } from "@/lib/server/auth"
+import {
+  DEMO_ACCOUNT_EMAIL,
+  DEMO_ACCOUNT_ID,
+  isDemoModeEnabled,
+  issueSession,
+  userCollection,
+  verifyDemoPassword,
+  verifyPassword,
+} from "@/lib/server/auth"
 
 export const runtime = "nodejs"
 
@@ -10,6 +18,20 @@ export async function POST(request: Request) {
     const password = typeof body.password === "string" ? body.password : ""
     if (!email || !password) {
       return NextResponse.json({ message: "Enter your email and password." }, { status: 400 })
+    }
+
+    if (email === DEMO_ACCOUNT_EMAIL) {
+      if (!isDemoModeEnabled()) {
+        return NextResponse.json({ message: "The demo account is currently disabled." }, { status: 403 })
+      }
+      if (!verifyDemoPassword(password)) {
+        return NextResponse.json({ message: "Invalid email or password." }, { status: 401 })
+      }
+      const response = NextResponse.json({
+        user: { name: "Demo User", email: DEMO_ACCOUNT_EMAIL, isDemo: true },
+      })
+      issueSession(response, DEMO_ACCOUNT_ID)
+      return response
     }
 
     const user = await (await userCollection()).findOne({ email })

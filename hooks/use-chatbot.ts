@@ -26,23 +26,59 @@ export function useChatbot(options: ChatbotOptions = {}) {
     const [loading, setLoading] = useState(false);
     const [historyLoading, setHistoryLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [isDemo, setIsDemo] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
-        fetch('/api/chatbot/history')
-            .then(async response => {
+        const loadHistory = async () => {
+            try {
+                const sessionResponse = await fetch('/api/auth/me');
+                const session = sessionResponse.ok ? await sessionResponse.json() : null;
+                if (session?.user?.isDemo) {
+                    setIsDemo(true);
+                    const stored = localStorage.getItem('aqi-demo-chat-history');
+                    if (stored) {
+                        const parsed: unknown = JSON.parse(stored);
+                        if (Array.isArray(parsed)) {
+                            const validMessages = parsed.filter((entry): entry is Message =>
+                                entry
+                                && (entry.role === 'user' || entry.role === 'assistant')
+                                && typeof entry.content === 'string'
+                                && typeof entry.timestamp === 'string',
+                            ).slice(-40);
+                            if (!cancelled) setMessages(validMessages);
+                        }
+                    }
+                    return;
+                }
+
+                const response = await fetch('/api/chatbot/history');
                 const result = await response.json();
                 if (!response.ok) throw new Error(result.message || 'Unable to load chat history.');
                 if (!cancelled && Array.isArray(result.messages)) setMessages(result.messages);
-            })
-            .catch(err => {
+            } catch (err) {
                 if (!cancelled) setError(err instanceof Error ? err.message : 'Unable to load chat history.');
-            })
-            .finally(() => {
+            } finally {
                 if (!cancelled) setHistoryLoading(false);
-            });
+            }
+        };
+        void loadHistory();
         return () => { cancelled = true; };
     }, []);
+
+    const updateMessages = useCallback((update: (current: Message[]) => Message[]) => {
+        setMessages(current => {
+            const next = update(current);
+            if (isDemo) {
+                try {
+                    localStorage.setItem('aqi-demo-chat-history', JSON.stringify(next.slice(-40)));
+                } catch {
+                    setError('This browser could not save demo chat history.')
+                }
+            }
+            return next;
+        });
+    }, [isDemo]);
 
     const sendMessage = useCallback(async (message: string) => {
         if (!message.trim()) return;
@@ -53,7 +89,7 @@ export function useChatbot(options: ChatbotOptions = {}) {
             content: message,
             timestamp: new Date().toISOString(),
         };
-        setMessages(prev => [...prev, userMessage]);
+        updateMessages(prev => [...prev, userMessage]);
 
         setLoading(true);
         setError(null);
@@ -84,7 +120,7 @@ export function useChatbot(options: ChatbotOptions = {}) {
                     content: result.data.response,
                     timestamp: result.data.timestamp,
                 };
-                setMessages(prev => [...prev, assistantMessage]);
+                updateMessages(prev => [...prev, assistantMessage]);
             } else {
                 throw new Error(result.message || 'Failed to get response');
             }
@@ -94,7 +130,7 @@ export function useChatbot(options: ChatbotOptions = {}) {
         } finally {
             setLoading(false);
         }
-    }, [options.aqi, options.location, options.pollutants, options.language]);
+    }, [options.aqi, options.location, options.pollutants, options.language, updateMessages]);
 
     const getHealthSuggestions = useCallback(async (location: string) => {
         setLoading(true);
@@ -116,7 +152,7 @@ export function useChatbot(options: ChatbotOptions = {}) {
                     content: result.data.suggestions,
                     timestamp: result.data.timestamp,
                 };
-                setMessages(prev => [...prev, suggestionMessage]);
+                updateMessages(prev => [...prev, suggestionMessage]);
                 return result.data;
             } else {
                 throw new Error(result.message || 'Failed to get suggestions');
@@ -127,7 +163,7 @@ export function useChatbot(options: ChatbotOptions = {}) {
         } finally {
             setLoading(false);
         }
-    }, [options.aqi]);
+    }, [options.aqi, updateMessages]);
 
     const getDetailedAnalysis = useCallback(async (location: string) => {
         setLoading(true);
@@ -149,7 +185,7 @@ export function useChatbot(options: ChatbotOptions = {}) {
                     content: result.data.analysis,
                     timestamp: result.data.timestamp,
                 };
-                setMessages(prev => [...prev, analysisMessage]);
+                updateMessages(prev => [...prev, analysisMessage]);
                 return result.data;
             } else {
                 throw new Error(result.message || 'Failed to get analysis');
@@ -160,12 +196,13 @@ export function useChatbot(options: ChatbotOptions = {}) {
         } finally {
             setLoading(false);
         }
-    }, [options.aqi]);
+    }, [options.aqi, updateMessages]);
 
     const clearMessages = useCallback(() => {
         setMessages([]);
         setError(null);
-    }, []);
+        if (isDemo) localStorage.removeItem('aqi-demo-chat-history');
+    }, [isDemo]);
 
     return {
         messages,

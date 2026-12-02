@@ -60,6 +60,10 @@ export default function LoginPage() {
             <CardDescription className="text-center text-slate-300">Access your air quality dashboard</CardDescription>
           </CardHeader>
           <CardContent>
+            <p className="mb-4 rounded-md border border-blue-400/30 bg-blue-500/10 p-3 text-sm text-blue-100">
+              Showcase account: <strong>demo@gmail.com</strong>. If demo access is enabled, ask the presenter for its password.
+              Demo data is isolated and stays in this browser only.
+            </p>
             <form onSubmit={handleLogin} className="space-y-4">
               {error && (
                 <div className="flex items-center gap-2 p-3 bg-red-500/20 border border-red-500/30 rounded-md">

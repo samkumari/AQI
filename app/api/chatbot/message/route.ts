@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     let history: Array<{ role: string; content: unknown }> = []
     let chatMessages: Awaited<ReturnType<typeof getChatCollection>> | undefined
     let userId: ObjectId | undefined
-    if (user) {
+    if (user && !user.isDemo) {
       userId = new ObjectId(user._id)
       chatMessages = await getChatCollection()
       history = await chatMessages

@@ -19,6 +19,7 @@ export async function GET(request: NextRequest) {
       preferredLanguage: user.preferredLanguage || "auto",
       healthPreferences: user.healthPreferences || "",
       savedLocations: user.savedLocations || [],
+      isDemo: user.isDemo === true,
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to load preferences."
@@ -30,6 +31,9 @@ export async function PATCH(request: NextRequest) {
   try {
     const user = await getAuthenticatedUser(request)
     if (!user) return NextResponse.json({ message: "Authentication required." }, { status: 401 })
+    if (user.isDemo) {
+      return NextResponse.json({ message: "Demo profile settings are saved in this browser only." }, { status: 409 })
+    }
     const body = await request.json()
     const language = body.preferredLanguage
     const preferences = body.healthPreferences

@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto"
 import { ObjectId } from "mongodb"
 import { NextResponse } from "next/server"
-import { hashPassword, hashVerificationCode, userCollection } from "@/lib/server/auth"
+import { DEMO_ACCOUNT_EMAIL, hashPassword, hashVerificationCode, userCollection } from "@/lib/server/auth"
 
 export const runtime = "nodejs"
 
@@ -16,6 +16,9 @@ export async function POST(request: Request) {
 
     if (body.agreeToTerms !== true) {
       return NextResponse.json({ message: "Please agree to the terms and privacy policy." }, { status: 400 })
+    }
+    if (email === DEMO_ACCOUNT_EMAIL) {
+      return NextResponse.json({ message: "This email is reserved for the showcase demo account." }, { status: 409 })
     }
     if (!firstName || !lastName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || password.length > 128) {
       return NextResponse.json({ message: "Enter a valid email, your name, and a password between 8 and 128 characters." }, { status: 400 })

@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
     const user = await getAuthenticatedUser(request)
     if (!user) return NextResponse.json({ message: "Authentication required." }, { status: 401 })
     return NextResponse.json({
-      user: { name: `${user.firstName} ${user.lastName}`, email: user.email },
+      user: { name: `${user.firstName} ${user.lastName}`, email: user.email, isDemo: user.isDemo === true },
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to check the session."
