@@ -51,8 +51,6 @@ export default function AirQualityDashboard() {
     lon: 78.4867,
   })
   const [isAuthenticated, setIsAuthenticated] = useState(false)
-  const [authChecked, setAuthChecked] = useState(false)
-  const [authError, setAuthError] = useState<string | null>(null)
   const [user, setUser] = useState<{ name: string; email: string } | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [showMapSelector, setShowMapSelector] = useState(false)
@@ -75,7 +73,7 @@ export default function AirQualityDashboard() {
   } = useAirQuality({
     location: selectedLocation,
     coordinates: selectedCoordinates,
-    enabled: isAuthenticated,
+    enabled: true,
     autoRefresh: true,
     enableWebSocket: false, // Disabled WebSocket to prevent connection errors
   })
@@ -83,7 +81,7 @@ export default function AirQualityDashboard() {
   const { alerts, unreadCount, markAllAsRead, error: notificationError } = useRealtimeAlerts(
     selectedLocation,
     selectedCoordinates,
-    isAuthenticated,
+    true,
   )
 
   useEffect(() => {
@@ -91,25 +89,20 @@ export default function AirQualityDashboard() {
     fetch("/api/auth/me")
       .then(async (response) => {
         const result = await response.json()
-        if (cancelled) return
-        if (response.status === 401) {
-          window.location.replace("/login")
-          return
-        }
         if (!response.ok) {
-          setAuthError(result.message || "Unable to verify your sign-in.")
+          if (!cancelled && response.status !== 401) {
+            console.error("Unable to verify the current sign-in:", result.message || response.status)
+          }
           return
         }
+        if (cancelled) return
         setUser(result.user)
         setIsAuthenticated(true)
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setAuthError(error instanceof Error ? error.message : "Unable to verify your sign-in.")
+          console.error("Unable to verify the current sign-in:", error)
         }
-      })
-      .finally(() => {
-        if (!cancelled) setAuthChecked(true)
       })
     return () => {
       cancelled = true
@@ -212,7 +205,6 @@ export default function AirQualityDashboard() {
     await fetch("/api/auth/logout", { method: "POST" })
     setIsAuthenticated(false)
     setUser(null)
-    window.location.href = "/login"
   }
 
   const handleLocationChange = (location: string, coordinates?: { lat: number; lon: number }) => {
@@ -240,33 +232,6 @@ export default function AirQualityDashboard() {
 
   const formatMeasurement = (value: number | null | undefined, digits = 1) =>
     value === null || value === undefined ? "—" : value.toFixed(digits)
-
-  if (!authChecked) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background p-6">
-        <div className="text-center">
-          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-b-2 border-primary" />
-          <p className="text-muted-foreground">Checking your sign-in...</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (authError) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background p-6">
-        <Card className="w-full max-w-lg">
-          <CardHeader>
-            <CardTitle className="text-destructive">Sign-in service unavailable</CardTitle>
-            <CardDescription>{authError}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button className="w-full" onClick={() => window.location.assign("/login")}>Go to sign in</Button>
-          </CardContent>
-        </Card>
-      </div>
-    )
-  }
 
   if (loading && !currentData) {
     return (
