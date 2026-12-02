@@ -117,43 +117,53 @@ Be concise, practical, and culturally relevant to India. Do not diagnose or repl
     ]
 
     let responseText: string
+    let fallbackNotice = ""
     const apiKey = process.env.GOOGLE_AI_API_KEY
     if (apiKey) {
-      const geminiResponse = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            system_instruction: { parts: [{ text: contextPrompt }] },
-            contents,
-            generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 512,
-              thinkingConfig: { thinkingBudget: 0 },
+      try {
+        const geminiResponse = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
             },
-          }),
-        },
-      )
-
-      if (!geminiResponse.ok) {
-        console.error("Gemini chat API returned", geminiResponse.status)
-        return NextResponse.json(
-          { status: "error", message: "The assistant is temporarily unavailable. Please try again shortly." },
-          { status: 502 },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: contextPrompt }] },
+              contents,
+              generationConfig: {
+                temperature: 0.7,
+                maxOutputTokens: 512,
+                thinkingConfig: { thinkingBudget: 0 },
+              },
+            }),
+            signal: AbortSignal.timeout(15_000),
+          },
         )
-      }
-      const geminiData = await geminiResponse.json()
-      responseText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text
-      if (!responseText) {
-        return NextResponse.json({ status: "error", message: "The assistant returned an empty response." }, { status: 502 })
+
+        if (!geminiResponse.ok) {
+          console.error("Gemini chat API returned", geminiResponse.status)
+          fallbackNotice = "The AI service is temporarily unavailable. Here is general guidance based on the dashboard data:\n\n"
+          responseText = generateFallbackResponse(message, aqi, location)
+        } else {
+          const geminiData = await geminiResponse.json()
+          responseText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || ""
+          if (!responseText) {
+            fallbackNotice = "The AI service returned no answer. Here is general guidance based on the dashboard data:\n\n"
+            responseText = generateFallbackResponse(message, aqi, location)
+          }
+        }
+      } catch (error) {
+        console.error("Gemini chat request failed:", error)
+        fallbackNotice = "The AI service is temporarily unavailable. Here is general guidance based on the dashboard data:\n\n"
+        responseText = generateFallbackResponse(message, aqi, location)
       }
     } else {
+      fallbackNotice = "AI responses are not configured. Here is general guidance based on the dashboard data:\n\n"
       responseText = generateFallbackResponse(message, aqi, location)
     }
+    responseText = `${fallbackNotice}${responseText}`
 
     const timestamp = new Date()
     if (userId && chatMessages) {
